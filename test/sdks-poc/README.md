@@ -64,3 +64,7 @@ Select `lifecycle`, `reconnect` (Unix only) or `agents` to exercise live work. T
 consume subscription usage. Each logs observed and unverified capabilities independently.
 A successful Vitest process means the experiment completed. Read its observations for the
 actual results. See [findings](FINDINGS.md).
+
+The `permissions` probe exercises two shell decisions. It allows only the fixture's
+exact touch command in the temporary working directory. The separate `clarification`
+probe checks question callbacks and asynchronous question metadata.

@@ -10,3 +10,7 @@ it('agents', () => probe('agents', agents));
 
 import { reconnect } from './reconnect.js';
 it('reconnect', () => probe('reconnect', reconnect));
+
+import { permissions, clarification } from './permissions.js';
+it('permissions', () => probe('permissions', permissions));
+it('clarification', () => probe('clarification', clarification));

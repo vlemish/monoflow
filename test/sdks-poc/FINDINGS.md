@@ -52,3 +52,11 @@ The repeated run with multiple source kinds found the external thread by cwd. Bo
 observed child history, streaming and usage. The exact review marker passed once in two
 attempts. In the instrumented run, parent totals matched the sum of the parent's own
 samples excluding the child. Verify this again across provider versions.
+
+## User intervention
+
+E01, E03, E04 and E10 passed. The app server sent an approval request with the
+thread identifier. Reading thread status before replying exposed waitingOnApproval.
+Declining prevented a write and accepting the exact allowlisted operation created the
+expected file. The clarification probe did not observe the expected blocking question
+callback in default mode. Keep conversational review requests separate from tool approval.
