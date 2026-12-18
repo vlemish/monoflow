@@ -40,7 +40,7 @@ the separate `vitest.live.ts` configuration. Keep local reports under `.test-res
 
 ## Claude handoff
 
-Follow the [Claude-only runbook](../../docs/claude-feasibility.md). Run `npm run test:claude`
+Follow the [Claude-only runbook](../../docs/integrations/claude_feasibility.md). Run `npm run test:claude`
 for the complete Claude comparison. The command checks subscription login, sends a small echo,
 then runs the remaining checks. Read the printed `comparison.md` for this run only.
 Use `npm run test:claude:preflight` for discovery without prompts.
@@ -69,7 +69,7 @@ Run `npm run test:probes -- -t inspection` for Codex-only metadata checks withou
 Select `lifecycle`, `reconnect` (Unix only) or `agents` to exercise live work. These probes
 consume subscription usage. Each logs observed and unverified capabilities independently.
 A successful Vitest process means the experiment completed. Read its observations for the
-actual results. See [Codex findings](../../docs/codex-feasibility.md).
+actual results. See [Codex findings](../../docs/integrations/codex_feasibility.md).
 
 The `permissions` probe exercises two shell decisions. It allows only the fixture's
 exact touch command in the temporary working directory. The separate `clarification`

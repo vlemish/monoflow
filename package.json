@@ -65,11 +65,15 @@
   "scripts": {
     "build": "tsc -p .",
     "check": "tsc -p . --noEmit",
-    "vscode:prepublish": "npm run build"
+    "vscode:prepublish": "npm run build",
+    "knowledge": "node scripts/validate_knowledge.mjs"
   },
   "devDependencies": {
     "@types/node": "22.19.15",
     "@types/vscode": "1.100.0",
-    "typescript": "5.9.3"
+    "js-tiktoken": "1.0.21",
+    "markdown-it": "15.1.0",
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
   }
 }
