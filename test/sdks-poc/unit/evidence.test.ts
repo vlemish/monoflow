@@ -32,3 +32,19 @@ describe('createEvidence', () => {
     } finally { rmSync(base, { recursive: true, force: true }); }
   });
 });
+
+it('keeps cumulative counters per thread through multiple calls and replay', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'counters-'));
+  try {
+    const run = createEvidence(dir, 'codex');
+    for (const [threadId, inputTokens] of [['parent', 10], ['child', 8], ['parent', 20], ['parent', 20]]) {
+      run.emit('in', 'thread/tokenUsage/updated', {
+        threadId, turnId: 'turn', tokenUsage: {
+          last: { inputTokens: 10, outputTokens: 1 }, total: { inputTokens, outputTokens: 4 },
+        },
+      });
+    }
+    const summary = JSON.parse(readFileSync(join(run.finish(), 'summary.json'), 'utf8'));
+    expect(Object.values(summary.threadTotals)).toEqual([{ input: 20, output: 4 }, { input: 8, output: 4 }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

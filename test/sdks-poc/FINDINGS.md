@@ -25,3 +25,30 @@ Codex reported turn id-6 again immediately after resume. Summing all three notif
 would overcount by 15,465 input and 75 output tokens. Within one capture, use the latest
 valid sample per thread and turn. The aliases reset per capture, so they cannot deduplicate
 records across runs. Parent versus child attribution remains open.
+
+## Active work and delegated review
+
+On Codex 0.163.0 two successive WebSocket clients on one private Unix socket verified
+active status, completion of the original turn and recovery of its final reply.
+Keep the App Server alive across extension reloads. An independent server did not
+show active status in the separate-process check. Forking preserved the reply.
+Three simultaneous turns ran in distinct directories and cancellation spared the other two.
+
+The pipeline stopped at the expected review. Child ID, parent linkage, resolved model,
+child command history, live child deltas and separate usage notifications were observable.
+A second server retrieved the child's proposal. Direct turn/start on that loaded child
+returned an RPC error. Role and assigned instructions were inconclusive.
+
+A tool-using turn emitted several different last samples. The simple C05 replay example
+above only applies to single-call turns. New reports retain per-thread cumulative counters
+separately. These may include prior history. Do not add parent and child totals without
+checking attribution, or treat the last sample as a full turn.
+
+Inspection found effort options, default model, non-Git cwd, skill paths, duplicate names,
+forced skill refresh, quota windows and hook and MCP listing endpoints. Listing an endpoint
+does not establish that a custom extension runs.
+
+The repeated run with multiple source kinds found the external thread by cwd. Both runs
+observed child history, streaming and usage. The exact review marker passed once in two
+attempts. In the instrumented run, parent totals matched the sum of the parent's own
+samples excluding the child. Verify this again across provider versions.

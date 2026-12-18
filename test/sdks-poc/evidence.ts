@@ -31,8 +31,17 @@ export function createEvidence(baseDir: string, provider: 'codex' | 'claude') {
       if (!aliases.has(id)) aliases.set(id, 'id-' + (aliases.size + 1));
       event[key] = aliases.get(id)!;
     }
+    const token = o.tokenUsage as {total?: Record<string, unknown>; modelContextWindow?: unknown};
+    const input = num(token?.total?.inputTokens);
+    const output = num(token?.total?.outputTokens);
+    if (input !== undefined && output !== undefined) {
+      event.cumulativeInput = input;
+      event.cumulativeOutput = output;
+    }
+    const itemType = (o.item as {type?: unknown})?.type;
+    if (typeof itemType === 'string' && /^[a-zA-Z]{1,50}$/.test(itemType)) event.itemType = itemType;
     const usage = (o.tokenUsage as {last?: unknown})?.last ?? o.usage ?? o;
-    for (const key of ['inputTokens', 'outputTokens', 'totalTokens', 'input_tokens', 'output_tokens']) {
+    for (const key of ['inputTokens', 'outputTokens', 'cachedInputTokens', 'reasoningOutputTokens', 'totalTokens', 'input_tokens', 'output_tokens']) {
       const value = num((usage as Record<string,unknown>)[key]);
       if (value !== undefined) event[key] = value;
     }
@@ -51,14 +60,23 @@ export function createEvidence(baseDir: string, provider: 'codex' | 'claude') {
       writeFileSync(join(runDir, 'communication.jsonl'), rows.length ? rows.join('\n') + '\n' : '', 'utf8');
       const totals = provider === 'codex' ? summarizeCodexUsage(rows.map(line => JSON.parse(line))) : undefined;
       const usage = totals?.turns ? totals : undefined;
-      writeFileSync(join(runDir, 'summary.json'), JSON.stringify({ provider, version, usage, scenarios }, null, 2) + '\n', 'utf8');
+      const counters = new Map<string, { input: number; output: number }>();
+      for (const line of rows) {
+        const e = JSON.parse(line);
+        if (e.threadId && e.cumulativeInput !== undefined) {
+          counters.set(e.threadId, { input: e.cumulativeInput, output: e.cumulativeOutput });
+        }
+      }
+      const threadTotals = Object.fromEntries(counters);
+      writeFileSync(join(runDir, 'summary.json'), JSON.stringify({ provider, version, lastSamples: usage, threadTotals, scenarios }, null, 2) + '\n', 'utf8');
       const lines = ['# Capabilities', '', `Provider: ${provider} (${version})`, '', ...scenarios.map(s => {
         const status = s.outcome === 'passed' ? 'available' : 'unverified';
         const refs = s.end >= s.start && rows.length ? `communication.jsonl lines ${s.start}–${s.end}` : 'no communication events';
         return `- **${s.title}**: ${status} (${s.outcome}) — ${s.detail} ([${refs}](communication.jsonl))`;
       }), ''];
-      if (usage) lines.push('Observed Codex usage across ' + usage.turns + ' distinct turns: ' +
-        usage.inputTokens + ' input tokens, ' + usage.outputTokens + ' output tokens.', '');
+      for (const [id, count] of counters) {
+        lines.push(id + ' cumulative counters: ' + count.input + ' input, ' + count.output + ' output.', '');
+      }
       writeFileSync(join(runDir, 'capabilities.md'), lines.join('\n'), 'utf8');
     }
     return runDir;

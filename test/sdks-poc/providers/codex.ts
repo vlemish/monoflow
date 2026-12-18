@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import type WebSocket from 'ws';
 import type { Provider, EventSink, SessionReply } from '../contract.js';
 
 type Spawn = () => ChildProcessWithoutNullStreams;
@@ -7,11 +8,26 @@ type Pending<T> = { resolve(value: T): void; reject(error: Error): void; timer: 
 type Turn = Pending<SessionReply> & { text: string; turnId?: string };
 const settings = { model: 'gpt-6-luna', modelProvider: 'openai', approvalPolicy: 'on-request', sandbox: 'read-only' };
 
-export function createCodex(emit: EventSink, options: { spawn?: Spawn; timeoutMs?: number } = {}): Provider {
+export interface CodexClient extends Provider {
+  rpc(method: string, params?: unknown): Promise<any>;
+}
+export type ServerCall = (method: string, params: any) => Promise<unknown>;
+export function codexEnv() {
+  const env = { ...process.env };
+  delete env.OPENAI_API_KEY;
+  delete env.CODEX_API_KEY;
+  delete env.OPENAI_BASE_URL;
+  return env;
+}
+
+export function createCodex(emit: EventSink, options: {
+  spawn?: Spawn; socket?: () => Promise<WebSocket>; timeoutMs?: number; handle?: ServerCall; experimental?: boolean;
+} = {}): CodexClient {
   const timeout = options.timeoutMs ?? 60_000;
   const pending = new Map<number, Pending<any>>();
   const turns = new Map<string, Turn>();
   let child: ChildProcessWithoutNullStreams | undefined;
+  let socket: WebSocket | undefined;
   let seq = 0;
 
   function failAll(error: Error) {
@@ -24,12 +40,13 @@ export function createCodex(emit: EventSink, options: { spawn?: Spawn; timeoutMs
   }
 
   function write(message: unknown) {
+    if (socket) return socket.send(JSON.stringify(message));
     if (!child) throw new Error('Codex disconnected');
     child.stdin.write(JSON.stringify(message) + '\n');
   }
 
   function request(method: string, params: unknown = {}): Promise<any> {
-    if (!child) return Promise.reject(new Error('Codex disconnected'));
+    if (!child && !socket) return Promise.reject(new Error('Codex disconnected'));
     const id = ++seq;
     emit('out', method, params);
     return new Promise((resolve, reject) => {
@@ -57,6 +74,17 @@ export function createCodex(emit: EventSink, options: { spawn?: Spawn; timeoutMs
     emit('in', method, params);
     // Server calls can reuse an outstanding client request's numeric ID.
     if (id != null) {
+      if (options.handle) {
+        const owner = socket ?? child;
+        void options.handle(method, params).then(result => {
+          if (owner !== (socket ?? child)) return;
+          emit('out', 'rpc/response', {});
+          write({ id, result });
+        }).catch(() => {
+          if (owner === (socket ?? child)) write({ id, error: { code: -32601, message: 'Unsupported by test client' } });
+        });
+        return;
+      }
       const approval = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method);
       emit('out', approval ? 'approval/decline' : 'rpc/unsupported', {});
       write(approval ? { id, result: { decision: 'decline' } }
@@ -78,30 +106,45 @@ export function createCodex(emit: EventSink, options: { spawn?: Spawn; timeoutMs
   }
 
   return {
+    rpc: request,
     async connect() {
-      if (child) throw new Error('Codex already connected');
-      const env = { ...process.env };
-      delete env.OPENAI_API_KEY;
-      delete env.CODEX_API_KEY;
-      delete env.OPENAI_BASE_URL;
-      const server = options.spawn?.() ?? spawn('codex', ['app-server'], { env });
-      child = server;
-      server.stderr.resume();
-      const disconnected = () => {
-        if (child !== server) return;
-        child = undefined;
-        failAll(new Error('Codex app-server disconnected'));
-        server.kill();
-      };
-      server.on('error', disconnected);
-      server.stdin.on('error', disconnected);
-      server.on('exit', disconnected);
-      createInterface({ input: server.stdout }).on('line', line => {
-        if (server !== child) return;
-        try { onLine(line); } catch { disconnected(); }
-      });
+      if (child || socket) throw new Error('Codex already connected');
+      if (options.socket) {
+        const ws = await options.socket();
+        socket = ws;
+        const disconnect = () => {
+          if (ws !== socket) return;
+          socket = undefined;
+          failAll(new Error('Socket disconnected'));
+          ws.terminate();
+        };
+        ws.on('close', disconnect);
+        ws.on('error', disconnect);
+        ws.on('message', data => {
+          if (ws !== socket) return;
+          try { onLine(data.toString()); } catch { disconnect(); }
+        });
+      } else {
+        const env = codexEnv();
+        const server = options.spawn?.() ?? spawn('codex', ['app-server'], { env });
+        child = server;
+        server.stderr.resume();
+        const disconnected = () => {
+          if (child !== server) return;
+          child = undefined;
+          failAll(new Error('Codex app-server disconnected'));
+          server.kill();
+        };
+        server.on('error', disconnected);
+        server.stdin.on('error', disconnected);
+        server.on('exit', disconnected);
+        createInterface({ input: server.stdout }).on('line', line => {
+          if (server !== child) return;
+          try { onLine(line); } catch { disconnected(); }
+        });
+      }
       try {
-        const init = await request('initialize', { clientInfo: { name: 'monoflow', version: '0.1.0' } });
+        const init = await request('initialize', { clientInfo: { name: 'monoflow', version: '0.1.0' }, capabilities: { experimentalApi: options.experimental ?? false } });
         write({ method: 'initialized' });
         const { account } = await request('account/read', { refreshToken: false });
         if (account?.type !== 'chatgpt') throw new Error('Codex requires ChatGPT authentication');
@@ -161,6 +204,8 @@ export function createCodex(emit: EventSink, options: { spawn?: Spawn; timeoutMs
       await request('turn/interrupt', { threadId: id, turnId });
     },
     async close() {
+      socket?.terminate();
+      socket = undefined;
       const server = child;
       child = undefined;
       server?.kill();

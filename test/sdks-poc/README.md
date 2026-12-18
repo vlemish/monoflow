@@ -58,3 +58,9 @@ Inspect the printed evidence directory for the Markdown matrix, JSON summary and
 JSONL event sequence. Blocked scenarios appear as skipped in Vitest. Check the report even
 when the process exits successfully. The adapters are limited to read-only probes here.
 Use the separate guided runner for the write and approval workflow.
+
+Run `npm run test:probes -- -t inspection` for Codex-only metadata checks without turns.
+Select `lifecycle`, `reconnect` (Unix only) or `agents` to exercise live work. These probes
+consume subscription usage. Each logs observed and unverified capabilities independently.
+A successful Vitest process means the experiment completed. Read its observations for the
+actual results. See [findings](FINDINGS.md).
