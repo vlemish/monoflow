@@ -37,3 +37,24 @@ reattachment require separate provider evidence. The guided runner cannot verify
 Install the isolated dependencies with `npm ci`. Run `npm run check` for type checking.
 Vitest's default configuration selects offline unit tests only. Live experiments require
 the separate `vitest.live.ts` configuration. Keep local reports under `.test-results/`.
+
+## Explicit provider checks
+
+```sh
+npm run test:preflight -- --reporter=verbose
+npm run test:codex -- -t A04
+npm run test:claude -- -t C05
+npm run test:integration
+```
+
+Preflight checks CLI connection and subscription login (A02), models (B01) and all three
+fixture skills (H01). It sends no prompts. A04 sends a random echo, C04 checks the stored
+reply and C05 reconnects with a fresh client to recall a marker. These consume subscription
+usage. The full integration command runs both providers sequentially. Codex uses GPT-6 Luna
+at medium effort. Claude uses the installed CLI and its default model. Disable any paid
+overage options in your account before live runs. No API key fallback is implemented.
+
+Inspect the printed evidence directory for the Markdown matrix, JSON summary and redacted
+JSONL event sequence. Blocked scenarios appear as skipped in Vitest. Check the report even
+when the process exits successfully. The adapters are limited to read-only probes here.
+Use the separate guided runner for the write and approval workflow.
