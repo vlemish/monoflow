@@ -5,7 +5,7 @@ import { createEvidence } from '../evidence.js';
 import { createPipeline } from '../harness/pipeline.mjs';
 
 export function scenarios(name: 'codex' | 'claude', create: (emit: EventSink) => Provider) {
-  const evidence = createEvidence('.test-results', name);
+  const evidence = createEvidence((name === 'claude' && process.env.MONOFLOW_CLAUDE_RESULTS) || '.test-results', name);
   afterAll(() => { console.log('Evidence:', evidence.finish()); });
 
   const run = (id: string, fn: (p: Provider, cwd: string) => Promise<void>) => {

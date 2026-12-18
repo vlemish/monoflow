@@ -13,12 +13,14 @@ const readOnly: Options = {
 };
 
 async function replies(id: string, child: string, dir: string) {
-  const history = await getSubagentMessages(id, child, { dir });
-  return history.flatMap(m => {
+  return repliesFromMessages(await getSubagentMessages(id, child, { dir }));
+}
+function repliesFromMessages(messages: any[]) {
+  return messages.flatMap(m => {
     if (m.type !== 'assistant') return [];
     const content = (m.message as { content: unknown }).content;
     if (typeof content === 'string') return [content.trim()];
-    return Array.isArray(content) ? content.filter(b => b.type === 'text').map(b => String(b.text).trim()) : [];
+    return Array.isArray(content) ? content.filter((b: any) => b.type === 'text').map((b: any) => String(b.text).trim()) : [];
   });
 }
 
@@ -54,24 +56,49 @@ export async function agents({client, cwd, other, events, record}: ClaudeProbe, 
     'returns only DECIDE <word from file>. Do not read files yourself. Relay each decision verbatim, then stop. ' +
     'Keep the child IDs for later follow-up.', instrumented);
   const children = await listSubagents(id, { dir: cwd });
-  const histories = await Promise.all(children.map(child => replies(id, child, cwd)));
+  const transcripts = await Promise.all(children.map(child => getSubagentMessages(id, child, {dir: cwd})));
+  const histories = transcripts.map(repliesFromMessages);
   const targets = codes.map(code => children[histories.findIndex(lines => lines.includes('DECIDE ' + code))]);
   const found = targets.every(Boolean) && new Set(targets).size === labels.length;
   record('P07', started.size > 0 && !live.size, 'Agent start and stop hooks');
   if (parallel) record('F12', overlap, 'Overlapping subagent lifetimes');
-  record('F03', children.length === labels.length, 'Expected number of persisted child IDs');
+  const agentBlocks = events.flatMap(e => Array.isArray(e.data?.message?.content) ? e.data.message.content : [])
+    .filter((b: any) => b.type === 'tool_use' && b.name === 'Agent');
+  const agentIds = new Set(agentBlocks.map((b: any) => b.id).filter(Boolean));
+  const parentItems = events.flatMap(e => Array.isArray(e.data?.message?.content) ? e.data.message.content : []);
+  const idsInParent = targets.every(child => !!child && parentItems.some((b: any) => b.type === 'tool_result' &&
+    agentIds.has(b.tool_use_id) && JSON.stringify(b).includes(child)));
+  record('F03', idsInParent, idsInParent ? 'Child IDs appear in parent Agent results' : 'Parent history does not expose child IDs');
+  const childMeta = targets.map(target => transcripts[children.indexOf(target)] ?? []);
+  const parentLinked = targets.every((target, i) => !!target && childMeta[i].some((m: any) =>
+    (m.parent_tool_use_id && agentIds.has(m.parent_tool_use_id)) || m.parentSessionId === id || m.parent_session_id === id));
+  record('F04', parentLinked, 'Child metadata identifies its parent relationship');
   record('F10', found, 'Child transcripts contain distinct decision markers');
-  record('F06', events.some(e => e.data.parent_tool_use_id && e.name === 'assistant' &&
-    e.data.message.content.some((b: any) => b.type === 'text')), 'Live forwarded child text');
-  record('G05', events.some(e => e.data.subtype === 'task_notification' &&
-    typeof e.data.usage?.total_tokens === 'number'), 'Child task token counter');
+  record('F06', events.some(e => e.name === 'stream_event' && agentIds.has(e.data.parent_tool_use_id) &&
+    e.data.event?.delta?.type === 'text_delta' && e.data.event.delta.text), 'Child text delta linked to an Agent call');
+  const valid = (u: any) => Number.isInteger(u?.input_tokens) && Number.isInteger(u?.output_tokens) && u.output_tokens > 0;
+  const samples = events.filter(e => e.name === 'assistant' && valid(e.data.message?.usage));
+  const parentSamples = samples.filter(e => !e.data.parent_tool_use_id).map(e => e.data.message.usage);
+  const distinct = parentSamples.length > 0 && samples.some(e => agentIds.has(e.data.parent_tool_use_id));
+  record('G05', distinct, 'Separate parent and linked child usage samples');
+  const total = events.find(e => e.name === 'result' && e.data.session_id === id)?.data.usage;
+  record('G06', distinct && valid(total) && ['input_tokens', 'output_tokens'].every(key =>
+    total[key] === parentSamples.reduce((n, u) => n + u[key], 0)), 'Parent totals match parent-only input and output samples');
+  const roleCalls = agentBlocks.map((b: any) => b.input ?? {});
+  record('L01', roleCalls.some((input: any) => typeof input.subagent_type === 'string' && input.subagent_type), 'Child role appears in Agent assignment');
+  const childModels = targets.flatMap(target => transcripts[children.indexOf(target)] ?? []).filter(m => m.type === 'assistant').map((m: any) => m.message?.model).filter((m: any) => typeof m === 'string');
+  record('L02', childModels.length > 0, 'Resolved model appears in child transcript');
+  record('L03', roleCalls.some((input: any) => typeof input.prompt === 'string' && labels.some(label => input.prompt.includes(label + '.txt'))), 'Assigned child instructions identify its file');
+  record('L07', targets.some(target => (transcripts[children.indexOf(target)] ?? []).some((m: any) =>
+    Array.isArray(m.message?.content) && m.message.content.some((b: any) => b.type === 'tool_use' && b.name === 'Read'))), 'Child transcript includes a file read');
   const relayed = found && codes.every(code => parent.text.includes('DECIDE ' + code));
   record(parallel ? 'F17' : 'F16', relayed, 'Parent relayed each verified child decision');
-  if (!relayed) return;
-
   await client.close();
   const next = await other();
   await next.resume(id, cwd);
+  const independent = await Promise.all(targets.filter(Boolean).map(child => getSubagentMessages(id, child, { dir: cwd })));
+  record('F11', found && independent.every((ms, i) => repliesFromMessages(ms).includes('DECIDE ' + codes[i])), 'Independent client can read saved child proposal transcript');
+  if (!relayed) return;
   const change = marker();
   const revision = await next.run(id, 'Send feedback only to the original alpha reviewer. Resume that same agent. ' +
     'Have it reply only REVISED ' + change + '. Relay the reply exactly. Do not spawn a replacement.', readOnly);

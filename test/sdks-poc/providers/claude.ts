@@ -5,6 +5,7 @@ import type { EventSink, Provider, SessionReply } from '../contract.js';
 
 export interface ClaudeClient extends Provider {
   run(id: string, prompt: string, settings?: Options): Promise<SessionReply>;
+  quota(cwd: string): Promise<boolean>;
   inspect(cwd: string): Promise<{
     models: Awaited<ReturnType<Query['supportedModels']>>;
     commands: Awaited<ReturnType<Query['supportedCommands']>>;
@@ -46,19 +47,25 @@ export function createClaude(emit: EventSink): ClaudeClient {
     return state;
   }
 
-  async function inspect(cwd: string) {
+  async function discover<T>(cwd: string, read: (stream: Query) => Promise<T>) {
     let release!: () => void;
     const done = new Promise<void>(resolve => { release = resolve; });
     const stream = query({ prompt: (async function* () { await done; })(), options: options(cwd) });
     const timer = setTimeout(() => stream.close(), 30_000);
     try {
       emit('out', 'discovery', {});
+      return await read(stream);
+    } finally { clearTimeout(timer); release(); stream.close(); }
+  }
+
+  function inspect(cwd: string) {
+    return discover(cwd, async stream => {
       const [models, commands, agents] = await Promise.all([
         stream.supportedModels(), stream.supportedCommands(), stream.supportedAgents(),
       ]);
       emit('in', 'discovery', {});
       return { models, commands, agents };
-    } finally { clearTimeout(timer); release(); stream.close(); }
+    });
   }
 
   return {
@@ -82,6 +89,12 @@ export function createClaude(emit: EventSink): ClaudeClient {
       }
     },
     inspect,
+    quota: cwd => discover(cwd, async stream => {
+      const usage = await stream.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+      const limits = usage.rate_limits;
+      return [limits?.five_hour, limits?.seven_day].some(w => typeof w?.utilization === 'number' &&
+        w.utilization >= 0 && !!w.resets_at && Number.isFinite(Date.parse(w.resets_at)));
+    }),
     models: async () => (await inspect(process.cwd())).models.map(m => m.value),
     skills: async cwd => (await inspect(cwd)).commands.map(c => c.name),
     async start(cwd) {
@@ -102,12 +115,16 @@ export function createClaude(emit: EventSink): ClaudeClient {
         yield { type: 'user', session_id: id, parent_tool_use_id: null, message: { role: 'user', content: prompt } };
         await done;
       }
-      const stream = query({ prompt: opts.canUseTool ? input() : prompt, options: { ...opts, ...(state.resume ? { resume: id } : { sessionId: id }) } });
+      const stream = query({ prompt: opts.canUseTool || opts.mcpServers ? input() : prompt, options: { ...opts, ...(state.resume ? { resume: id } : { sessionId: id }) } });
       active.set(id, stream);
       const timer = setTimeout(() => stream.close(), 60_000);
       try {
         for await (const msg of stream) {
           emit('in', msg.type, msg);
+          if (opts.mcpServers && msg.type === 'system' && msg.subtype === 'init') {
+            const servers = await stream.mcpServerStatus().catch(() => []);
+            emit('in', 'mcp/list', { session_id: id, servers });
+          }
           if (msg.type === 'assistant') {
             for (const block of msg.message.content) {
               if (block.type !== 'tool_use') continue;
@@ -143,7 +160,12 @@ export function createClaude(emit: EventSink): ClaudeClient {
       options(cwd);
       sessions.set(id, { cwd, resume: true });
     },
-    async interrupt(id) { active.get(id)?.close(); },
+    async interrupt(id) {
+      const stream = active.get(id);
+      if (!stream) return;
+      await stream.interrupt();
+      emit('in', 'interrupt/ack', { session_id: id });
+    },
     async close() {
       cli = undefined;
       for (const stream of active.values()) stream.close();

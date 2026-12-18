@@ -40,15 +40,17 @@ the separate `vitest.live.ts` configuration. Keep local reports under `.test-res
 
 ## Claude handoff
 
-Follow the [Claude-only runbook](../../docs/claude-feasibility.md). Start with
-`npm run test:claude:preflight`. The combined integration command includes both providers.
+Follow the [Claude-only runbook](../../docs/claude-feasibility.md). Run `npm run test:claude`
+for the complete Claude comparison. The command checks subscription login, sends a small echo,
+then runs the remaining checks. Read the printed `comparison.md` for this run only.
+Use `npm run test:claude:preflight` for discovery without prompts.
 
 ## Explicit provider checks
 
 ```sh
 npm run test:preflight -- --reporter=verbose
 npm run test:codex -- -t A04
-npm run test:claude -- -t C05
+npm run test:claude:basic -- -t C05
 npm run test:integration
 ```
 
@@ -56,7 +58,7 @@ Preflight checks CLI connection and subscription login (A02), models (B01) and a
 fixture skills (H01). It sends no prompts. A04 sends a random echo, C04 checks the stored
 reply and C05 reconnects with a fresh client to recall a marker. These consume subscription
 usage. The full integration command runs both providers sequentially. Codex uses GPT-6 Luna
-at medium effort. Claude uses the installed CLI and its default model. Disable any paid
+at medium effort. Claude uses the installed CLI. B05 tries a listed Haiku or Sonnet override. Disable any paid
 overage options in your account before live runs. No API key fallback is implemented.
 
 Inspect the printed evidence directory for the Markdown matrix, JSON summary and redacted

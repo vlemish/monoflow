@@ -14,7 +14,7 @@ export interface ClaudeProbe {
 export function claudeProbe(name: string, experiment: (p: ClaudeProbe) => Promise<void>) {
   it(name, async ctx => {
     const fixture = createPipeline('claude');
-    const evidence = createEvidence('.test-results', 'claude');
+    const evidence = createEvidence(process.env.MONOFLOW_CLAUDE_RESULTS ?? '.test-results', 'claude');
     const clients: ClaudeClient[] = [];
     const events: ClaudeProbe['events'] = [];
     async function other() {

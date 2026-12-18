@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { permissions, context, mcp, clarification } from '../integration/claude-interaction.js';
+import { command, permissions, context, mcp, clarification } from '../integration/claude-interaction.js';
 import type { ClaudeProbe } from '../integration/claude-probe.js';
 
 it('requires evidence for successful interactions and restricts writes to fixture data', async () => {
@@ -38,4 +38,25 @@ it('requires evidence for successful interactions and restricts writes to fixtur
     expect(record).toHaveBeenCalledWith('P04', false, expect.any(String));
     expect(record).toHaveBeenCalledWith('P09', false, expect.any(String));
   } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+it.each([true, false])('requires a runtime approval event distinct from the callback, waiting=%s', async waiting => {
+  const record = vi.fn();
+  const cwd = mkdtempSync(join(tmpdir(), 'pending-'));
+  const events: ClaudeProbe['events'] = [];
+  const client = {
+    start: () => 'session',
+    async run(id: string, prompt: string, options: any) {
+      if (waiting) events.push({name:'system', data:{session_id:id,subtype:'session_state_changed',state:'requires_action'}});
+      const decision = await options.canUseTool('Bash', {command:prompt.split('`')[1]});
+      expect(decision.behavior).toBe('deny');
+      return { id, text:'DENIED' };
+    },
+  };
+  try {
+    await command({client, cwd, record, events} as unknown as ClaudeProbe);
+    expect(record).toHaveBeenCalledWith('E01', true, expect.any(String));
+    expect(record).toHaveBeenCalledWith('E10', waiting, expect.any(String));
+    expect(record).toHaveBeenCalledWith('C09', false, expect.any(String));
+  } finally { rmSync(cwd, {recursive:true,force:true}); }
 });

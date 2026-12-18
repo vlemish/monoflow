@@ -10,45 +10,54 @@ Use the local issue branch containing these files. Run from a terminal with Node
 
 The user requires existing subscription access only. Verify the account has no paid extra usage enabled before sending prompts. Use the CLI's own sign-in flow. Do not supply an API key, bearer token or cloud provider. Do not copy authentication output into the report. The harness checks the [CLI login method](https://code.claude.com/docs/en/cli-reference) and subscription type, but cannot enforce account billing settings. A successful personal experiment does not establish permission to distribute subscription-based integration. Review [Anthropic's product guidance](https://code.claude.com/docs/en/legal-and-compliance) separately.
 
-### 1. Install and verify without model turns
+### Full comparison
 
 ```sh
 cd test/sdks-poc
 npm ci
-npm run check
-npm test
+npm run test:claude
+```
+
+After installation, only the last command is needed. It checks subscription login (A02), sends a small echo (A04), then runs the other four basic cases and eleven probe groups. A blocked login or failed echo stops further requests. The full suite consumes subscription usage, including parallel subagents. The CLI may retain session history. Fixture writes stay in temporary directories.
+
+Open the printed `.test-results/claude-run-*/comparison.md`. The adjacent `comparison.json` contains the 63 rows from the [Codex snapshot](codex-feasibility.md) and the current Claude attempts. Each run gets its own directory so previous successes cannot fill gaps. See `claude.md` and `claude.json` alongside it for additional observations, including parent-mediated decisions.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The experiments completed. Review inconclusive, mixed and unverified rows individually. |
+| 1 | A test failed or an expected comparison was missing. Inspect the last group and report. |
+| 2 | A prerequisite was blocked. Check the CLI installation and subscription login. |
+
+### Scope of comparison
+
+**56 rows have executable Claude checks.** The labels describe the Codex baseline. Follow the evidence links to see what Claude actually exposed. J10 uses CLAUDE.md, I03 checks an absent session lookup, H04 invokes the local slash command, and H10 starts a fresh query after editing the skill. B05 tries a different listed Haiku or Sonnet family on resume. G08 uses an experimental usage query. E07 requires an SDK interrupt acknowledgement and unsuccessful completion. N03 and N08 require native patch data in addition to a verified file.
+
+**Six rows remain unverified** through the local SDK interface used here. One historical experiment is excluded.
+
+| IDs | Limitation |
+|---|---|
+| C06-events, C06-status | A new client reading saved history (C06-history) cannot establish attachment to an in-flight query or delivery of its completion event. |
+| F08, F08-active, F08-steer | Direct input to an identified child and private steering are outside the tested parent interface. Check F16–F23 separately for the extension's mediated workflow. |
+| P05-list | The tested Query interface has no hook listing method. P06 checks actual pre/post hooks. |
+| reconnect | The initial Codex stdio proxy experiment was superseded by C06. |
+
+### Optional focused runs
+
+`npm test` and `npm run check` are offline. For individual live checks use the following commands. The optional report aggregates these standalone runs separately from the full comparisons.
+
+```sh
 npm run test:claude:preflight
-npm run test:claude:probes -- -t inspection
-```
-
-Check A02 for a real pass. If blocked, stop and report the prerequisite. CLI authentication, B01 model discovery and H01 fixture skill discovery are distinct checks. The inspection probe also checks agent definitions and whether a fresh query observes changed skill metadata.
-
-### 2. Confirm one small subscription request
-
-```sh
-npm run test:claude -- -t A04 --reporter=verbose
-```
-
-If the request fails, stop before running larger tests. Do not change authentication methods. A skipped test is not a pass.
-
-### 3. Run the remaining experiments selectively
-
-These commands consume subscription usage. Run each group once. Use a single test name to repeat a specific finding. The pipeline and permission probes write only in disposable fixture directories. The CLI may retain its own conversation history.
-
-```sh
-npm run test:claude -- -t 'C04|C05' --reporter=verbose
-npm run test:claude:probes -- -t 'lifecycle|context'
-npm run test:claude:probes -- -t 'permissions|clarification'
-npm run test:claude:probes -- -t 'pipeline|mcp'
+npm run test:claude:basic -- -t C05
 npm run test:claude:probes -- -t '^agents$'
-npm run test:claude:probes -- -t '^parallel$'
 npm run test:claude:report
 ```
 
 | Experiment | Evidence to look for |
 |---|---|
 | C04 and C05 | An assistant reply in saved history and recall of a random marker after a fresh client resumes. |
-| lifecycle | Overlapping sessions in three directories, interruption of one query, two isolated replies, text deltas, token counters, session listing and a second client's history read. |
+| inspection and model | Model metadata, default and override, quota, local instructions, skill refresh, duplicate sources and agent definitions. |
+| command | Exact command callback, runtime approval state and independent status lookup. All commands are denied. |
+| lifecycle | Overlapping sessions in three directories, interruption of one query, two isolated replies, text deltas, token counters, session listing, fork history, unknown ID and a second client's history read. |
 | context | Correct file and selection markers, pre/post read hooks and structured output fields. |
 | permissions and clarification | A denied write leaves no file, a permitted write contains the exact marker, and the model returns the answer supplied through the question callback. |
 | pipeline | Solo skill orchestration pauses for review, handles a revision, resumes with a new client, and produces the stamped artifact only after approval. Check stage tool calls separately. |
@@ -60,6 +69,4 @@ The [mediated test](../test/sdks-poc/integration/claude-agents.ts) uses the pare
 
 ## Return the findings
 
-Read `.test-results/claude.md` and `.test-results/claude.json` plus the relevant per-run summaries. The CLI lists experimental outcomes as observed or unverified. A green test runner can include inconclusive observations. Report the CLI and SDK versions, check IDs, observed behavior, reproducible failures, limitations and fallback options. Keep local logs and private paths out of version control.
-
-Update this document with the measured results. Distinguish fresh-client resume from reattaching to a live process. Closing an SDK query tests cancellation at the client boundary. It does not establish provider-process termination. Live daemon attachment, pending approval recovery, automatic pipeline detection, and parent-versus-child token aggregation require separate evidence.
+Include the CLI and SDK versions, check IDs, measured outcomes and limitations in this document. Keep private paths and raw logs out of version control. For Approach A, inspect F16 and F17 for relayed decisions, F19 and F21 for same-child revision after restart, F20 for approval, and F23 for isolation. F12 measures actual overlap. If an earlier decision fails, later steps may have no evidence.
