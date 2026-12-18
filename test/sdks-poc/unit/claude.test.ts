@@ -55,6 +55,41 @@ describe('Claude subscription provider', () => {
     await expect(provider.connect()).rejects.toThrow(/subscription/i);
   });
 
+  it('selects the executable npm entry on Windows', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const started: string[] = [];
+      mocks.execFileSync.mockImplementation((exe: string, args: string[]) => {
+        if (exe === 'where') return 'C:\\npm\\claude\r\nC:\\npm\\claude.cmd\r\nC:\\npm\\bin\\claude.exe';
+        started.push(exe);
+        return args[0] === '--version' ? '2.1.0' : JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro' });
+      });
+      await createClaude(vi.fn()).connect();
+      expect(started).toEqual(['C:\\npm\\bin\\claude.exe', 'C:\\npm\\bin\\claude.exe']);
+    } finally { Object.defineProperty(process, 'platform', platform); }
+  });
+
+  it('keeps reading parent turns until background subagents have reported', async () => {
+    mocks.query.mockImplementation((arg: { options: Record<string, unknown> }) => {
+      const session_id = arg.options.sessionId;
+      const result = (text: string) => ({ type: 'result', subtype: 'success', session_id, result: text });
+      return {
+        close: vi.fn(),
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'system', subtype: 'task_started', task_id: 'alpha' };
+          yield result('started');
+          yield { type: 'system', subtype: 'task_notification', task_id: 'alpha', status: 'completed' };
+          yield result('DECIDE alpha');
+        },
+      };
+    });
+    const provider = createClaude(vi.fn());
+    await provider.connect();
+    const id = await provider.start(process.cwd());
+    expect(await provider.run(id, 'delegate')).toEqual({ id, text: 'DECIDE alpha', turns: ['started', 'DECIDE alpha'] });
+  });
+
   it('discovers models and skills, sends twice with resume, reads history and closes', async () => {
     const emit = vi.fn();
     const provider = createClaude(emit);

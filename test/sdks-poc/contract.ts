@@ -1,5 +1,6 @@
 export type EventSink = (direction: 'in' | 'out', name: string, data: unknown) => void;
-export type SessionReply = { id: string; text: string };
+// turns holds every parent result of one request, including turns started by background task notifications.
+export type SessionReply = { id: string; text: string; turns?: string[] };
 
 export interface Provider {
   connect(): Promise<{version: string; auth: string}>;

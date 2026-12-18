@@ -91,7 +91,7 @@ export async function agents({client, cwd, other, events, record}: ClaudeProbe, 
   record('L03', roleCalls.some((input: any) => typeof input.prompt === 'string' && labels.some(label => input.prompt.includes(label + '.txt'))), 'Assigned child instructions identify its file');
   record('L07', targets.some(target => (transcripts[children.indexOf(target)] ?? []).some((m: any) =>
     Array.isArray(m.message?.content) && m.message.content.some((b: any) => b.type === 'tool_use' && b.name === 'Read'))), 'Child transcript includes a file read');
-  const relayed = found && codes.every(code => parent.text.includes('DECIDE ' + code));
+  const relayed = found && codes.every(code => (parent.turns ?? [parent.text]).some(text => text.includes('DECIDE ' + code)));
   record(parallel ? 'F17' : 'F16', relayed, 'Parent relayed each verified child decision');
   await client.close();
   const next = await other();

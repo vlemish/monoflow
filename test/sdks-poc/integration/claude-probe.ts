@@ -48,8 +48,8 @@ export function claudeProbe(name: string, experiment: (p: ClaudeProbe) => Promis
       }
     } finally {
       await Promise.allSettled(clients.map(c => c.close()));
-      fixture.dispose();
       console.log('Evidence:', evidence.finish());
+      fixture.dispose();
     }
   }, 300_000);
 }

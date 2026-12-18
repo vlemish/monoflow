@@ -73,7 +73,9 @@ export function createClaude(emit: EventSink): ClaudeClient {
       const run = (bin: string, args: string[]) =>
         execFileSync(bin, args, { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
       try {
-        cli = run(process.platform === 'win32' ? 'where' : 'which', ['claude']).split(/\r?\n/)[0];
+        const found = run(process.platform === 'win32' ? 'where' : 'which', ['claude']).split(/\r?\n/);
+        // On Windows, npm also installs an extensionless shim and a .cmd file that execFile cannot start.
+        cli = process.platform === 'win32' ? found.find(path => /\.exe$/i.test(path)) ?? found[0] : found[0];
         options(process.cwd());
         const version = run(cli, ['--version']).split(' ')[0];
         emit('out', 'auth/status', {});
@@ -117,10 +119,34 @@ export function createClaude(emit: EventSink): ClaudeClient {
       }
       const stream = query({ prompt: opts.canUseTool || opts.mcpServers ? input() : prompt, options: { ...opts, ...(state.resume ? { resume: id } : { sessionId: id }) } });
       active.set(id, stream);
-      const timer = setTimeout(() => stream.close(), 60_000);
+      const timer = setTimeout(() => stream.close(), 120_000);
+      // Background subagents report through task notifications, and each one starts another parent turn.
+      // Keep reading past a result until no task is running and no notification is still being answered.
+      const tasks = new Set<string>();
+      const texts: string[] = [];
+      let notified = false;
+      const iterator = stream[Symbol.asyncIterator]();
+      const idle = Symbol('idle');
       try {
-        for await (const msg of stream) {
+        while (true) {
+          const settling = texts.length > 0;
+          const pending = iterator.next();
+          pending.catch(() => {});
+          const next = await (settling && tasks.size === 0
+            ? Promise.race([pending, new Promise<typeof idle>(resolve => setTimeout(() => resolve(idle), 10_000))])
+            : pending);
+          if (next === idle) break;
+          if (next.done) {
+            if (settling) break;
+            throw new Error('Claude stream ended without a result');
+          }
+          const msg = next.value;
           emit('in', msg.type, msg);
+          if (msg.type === 'system' && msg.subtype === 'task_started') tasks.add(msg.task_id);
+          if (msg.type === 'system' && msg.subtype === 'task_notification' && !msg.reason) {
+            tasks.delete(msg.task_id);
+            notified = true;
+          }
           if (opts.mcpServers && msg.type === 'system' && msg.subtype === 'init') {
             const servers = await stream.mcpServerStatus().catch(() => []);
             emit('in', 'mcp/list', { session_id: id, servers });
@@ -136,9 +162,12 @@ export function createClaude(emit: EventSink): ClaudeClient {
           if (msg.type !== 'result') continue;
           if (msg.subtype !== 'success' || msg.is_error || msg.session_id !== id) throw new Error('Claude turn failed');
           state.resume = true;
-          return { id, text: msg.structured_output === undefined ? msg.result : JSON.stringify(msg.structured_output) };
+          texts.push(msg.structured_output === undefined ? msg.result : JSON.stringify(msg.structured_output));
+          if (tasks.size === 0 && !notified) break;
+          notified = false;
         }
-        throw new Error('Claude stream ended without a result');
+        const text = texts[texts.length - 1];
+        return texts.length > 1 ? { id, text, turns: texts } : { id, text };
       } finally {
         clearTimeout(timer);
         release();

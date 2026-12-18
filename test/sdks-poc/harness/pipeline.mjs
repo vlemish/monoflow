@@ -8,7 +8,14 @@ import { join } from 'node:path';
 export function createPipeline(provider, { revise = false, delegate = true } = {}) {
   assert.ok(['codex', 'claude'].includes(provider), 'Expected codex or claude');
   const root = mkdtempSync(join(tmpdir(), 'monoflow-pipeline-'));
-  const dispose = () => rmSync(root, { recursive: true, force: true });
+  // On Windows an exiting CLI child can still hold the directory, so retry and never mask test results.
+  const dispose = () => {
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      console.warn('Fixture cleanup failed:', root, error.code ?? error);
+    }
+  };
   const skill = 'monoflow-pipeline';
   const scope = provider === 'codex' ? '.agents' : '.claude';
   const word = Array.from({ length: 8 }, () => String.fromCharCode(randomInt(97, 123))).join('');

@@ -37,5 +37,5 @@ export async function model({client, events, record, other}: ClaudeProbe) {
     await viewer.resume(id, dir);
     record('C06-history', final === (target && first?.model ? token : marker) && (await viewer.history(id)).some(t => t.trim() === final),
       'New client recovered the original reply after close. No live attachment tested');
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 }
