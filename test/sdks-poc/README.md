@@ -76,3 +76,7 @@ registers a temporary echo tool and calls it directly without sending a prompt.
 The `steer` experiment targets a live child on its own turn. The `context` probe
 checks a workspace file, selected code, an explicit model override and JSON output.
 Use `npm run test:probes -- -t 'context|steer'` to select just those two.
+
+Run `npm run test:report` offline to aggregate Codex attempts by check and CLI version
+in `.test-results/codex.md` and `.test-results/codex.json`. The Markdown links to each
+latest run, and JSON retains each attempt. Earlier harness errors stay visible.
