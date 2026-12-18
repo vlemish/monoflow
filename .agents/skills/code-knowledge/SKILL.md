@@ -36,6 +36,32 @@ Allowed types and maximum token counts, including YAML metadata:
 
 Use `docs/index.md` as the vault entry point. It should link to the major feature and component notes and help readers discover relevant evidence. Keep the index concise.
 
-## Templates
+## Page starter
 
-Copy a suitable starter from [`templates/`](templates/). Replace placeholders, keep only useful sections, and ensure metadata and links are valid. The templates intentionally do not assert facts about the codebase.
+Start a page with shared YAML metadata and choose focused headings for its type. Replace placeholders with inspected facts. Sources must be repository-relative paths, verified is the date evidence was checked, and links are relative Markdown links.
+
+```markdown
+---
+type: feature
+created: YYYY-MM-DD
+updated: YYYY-MM-DD
+verified: YYYY-MM-DD
+sources:
+  - path/to/source
+symbols: []
+aliases: []
+---
+
+# Readable Title
+
+## Purpose
+## Behavior and evidence
+## Related
+- [Related note](relative_note.md)
+```
+
+| Type | Useful headings |
+| --- | --- |
+| `feature` | Purpose · behavior and evidence · related |
+| `component` | Responsibility · interfaces and behavior · related |
+| `flow` | Trigger and participants · steps and evidence · related |
