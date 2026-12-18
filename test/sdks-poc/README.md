@@ -72,3 +72,7 @@ probe checks question callbacks and asynchronous question metadata.
 `npm run test:probes -- -t pipeline` uses a temporary writable workspace for a solo
 skill invocation, revision, restart and publication. The separate `mcp` experiment
 registers a temporary echo tool and calls it directly without sending a prompt.
+
+The `steer` experiment targets a live child on its own turn. The `context` probe
+checks a workspace file, selected code, an explicit model override and JSON output.
+Use `npm run test:probes -- -t 'context|steer'` to select just those two.

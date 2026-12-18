@@ -59,3 +59,32 @@ it('never treats a failed turn as a successful reply', async () => {
   await expect(provider.send(await provider.start('/tmp'), 'hi')).rejects.toThrow(/failed/);
   await provider.close();
 });
+
+it('I01 rejects outstanding work when the server disappears and refuses further calls', async () => {
+  const { provider, server } = setup();
+  await provider.connect();
+  server.stdin.removeAllListeners('data');
+  const work = provider.send('thread', 'fixture');
+  server.emit('exit', 1);
+  await expect(work).rejects.toThrow('disconnected');
+  await expect(provider.models()).rejects.toThrow('disconnected');
+  await provider.close();
+});
+
+it('I07 ignores unrelated notifications and duplicated completions', async () => {
+  const { provider, server } = setup();
+  await provider.connect();
+  server.stdin.removeAllListeners('data');
+  const work = provider.send('owned', 'fixture');
+  const send = (data: unknown) => server.stdout.write(JSON.stringify(data) + '\n');
+  send({ id: 3, result: { turn: { id: 'active' } } });
+  send({ method: 'turn/started', params: { threadId: 'owned', turn: { id: 'active' } } });
+  for (const [threadId, turnId, delta] of [['other', 'active', 'bad'], ['owned','old','bad'], ['owned','active','ok']]) {
+    send({ method: 'item/agentMessage/delta', params: { threadId, turnId, delta } });
+  }
+  for (let n = 0; n < 2; n++) {
+    send({ method: 'turn/completed', params: { threadId: 'owned', turn: { id: 'active', status: 'completed' } } });
+  }
+  await expect(work).resolves.toEqual({ id: 'owned', text: 'ok' });
+  await provider.close();
+});

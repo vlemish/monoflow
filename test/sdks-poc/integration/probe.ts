@@ -40,7 +40,7 @@ export async function probe(label: string, experiment: (p: Probe) => Promise<voi
     record(id, ok, detail) {
       results++;
       console.log(id, ok ? 'observed' : 'unverified', detail);
-      evidence.record(id, ok ? 'passed' : 'inconclusive', detail);
+      evidence.record(id, ok ? 'passed' : 'inconclusive', detail, true);
     },
   };
   try {

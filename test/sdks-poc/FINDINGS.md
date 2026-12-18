@@ -73,3 +73,21 @@ observed. This run verifies behavior, not automatic stage detection or enforceme
 A thread-scoped local MCP server was discoverable and a direct tool call round-tripped
 a structured stage marker. This supports an explicit reporting channel. An orchestrator
 would still need to emit the markers. No global configuration was modified.
+
+## Direct steering and workspace input
+
+A second experiment targeted the correct active child turn with turn/steer before
+its completion. The server returned an RPC error and the child's message did not
+contain the marker. Both direct child control paths tested here failed. Offer child
+inspection and route follow-up requests through the parent until direct support is verified.
+
+Setting a model on a turn changed the model returned by thread/resume. A single
+combined file and schema prompt produced correct JSON keys but missed the markers.
+Separating the file read and schema-constrained selection into two turns verified the
+word, the selected text marker, a structured read action and the expected keys.
+The file test names the file in the prompt as well as passing a mention. It does not
+prove that mentions automatically inject file contents.
+
+The failure and duplicate-completion checks use simulated transports. Native
+clarification, pending approval recovery, hook installation, and external control
+of standalone CLI sessions remain open.

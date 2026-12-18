@@ -1,3 +1,5 @@
+import { context } from './context.js';
+import { steer } from './steer.js';
 import { it } from 'vitest';
 import { probe } from './probe.js';
 import { inspection } from './inspection.js';
@@ -16,3 +18,5 @@ it('permissions', () => probe('permissions', permissions));
 it('clarification', () => probe('clarification', clarification));
 it('pipeline', () => probe('pipeline', pipeline));
 it('mcp', () => probe('mcp', mcp));
+it('steer', () => probe('steer', steer));
+it('context', () => probe('context', context));

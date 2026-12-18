@@ -47,10 +47,10 @@ export function createEvidence(baseDir: string, provider: 'codex' | 'claude') {
     }
     rows.push(JSON.stringify(event));
   };
-  const record = (id: string, outcome: Outcome, detail: string) => {
+  const record = (id: string, outcome: Outcome, detail: string, shared = false) => {
     if (finished) throw new Error('Evidence run already finished');
     if (!outcomes.includes(outcome)) throw new Error('Invalid outcome');
-    const start = (scenarios.at(-1)?.end ?? 0) + 1;
+    const start = shared ? 1 : (scenarios.at(-1)?.end ?? 0) + 1;
     scenarios.push({ id: slug(id), title: title(id), outcome, detail: title(detail), start, end: rows.length });
   };
   const setVersion = (value: string) => { if (!finished) version = value.match(/\d+\.\d+\.\d+/)?.[0] || 'unreported'; };
