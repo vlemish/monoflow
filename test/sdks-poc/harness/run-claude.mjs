@@ -6,7 +6,7 @@ import { report } from './report.mjs';
 
 // Keep one source of truth for the recorded Codex outcomes.
 export function baseline() {
-  const doc = readFileSync(new URL('../../../docs/codex-feasibility.md', import.meta.url), 'utf8');
+  const doc = ['1', '2'].map(part => readFileSync(new URL(`../../../docs/integrations/codex_recorded_check_matrix_${part}.md`, import.meta.url), 'utf8')).join('\n');
   const rows = [...doc.matchAll(/^\| (\S+) \| ([^|]+) \| (\d+\/\d+) \| (\w+) \|$/gm)]
     .map(([,id, label, attempts, codex]) => ({id, label, attempts, codex}));
   if (!rows.length || new Set(rows.map(r => r.id)).size !== rows.length) throw Error('Invalid Codex matrix');
