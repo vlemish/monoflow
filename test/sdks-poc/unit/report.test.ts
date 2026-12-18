@@ -22,5 +22,7 @@ it('keeps mixed outcomes visible and isolates versions and providers', () => {
     expect(matrix).toContain('1.0.0 | 1/2');
     expect(matrix).toContain('2.0.0 | 1/1');
     expect(matrix).not.toContain('3.0.0');
+    expect(report(dir, 'claude')).toBe(1);
+    expect(readFileSync(join(dir, 'claude.md'), 'utf8')).toContain('blocked');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

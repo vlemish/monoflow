@@ -2,11 +2,13 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export function report(root) {
+export function report(root, provider = 'codex') {
+  if (!['codex', 'claude'].includes(provider)) throw new Error('Expected codex or claude');
+  const name = provider === 'codex' ? 'Codex' : 'Claude';
   const rows = new Map();
   const failures = [];
   for (const dir of readdirSync(root).sort()) {
-    if (!/^evidence-codex-\d+-[a-z0-9]+$/.test(dir)) continue;
+    if (!dir.startsWith('evidence-' + provider + '-') || !/^evidence-\w+-\d+-[a-z0-9]+$/.test(dir)) continue;
     const path = join(root, dir, 'summary.json');
     if (!existsSync(path)) continue;
     const { version, scenarios } = JSON.parse(readFileSync(path, 'utf8'));
@@ -20,7 +22,7 @@ export function report(root) {
     }
   }
   const checks = [...rows.values()].sort((a,b) => a.title.localeCompare(b.title));
-  const lines = ['# Codex observations', '', 'Counts include all recorded attempts per CLI version. An inconclusive probe does not establish that a feature is unavailable.', '',
+  const lines = ['# ' + name + ' observations', '', 'Counts include all recorded attempts per CLI version. An inconclusive probe does not establish that a feature is unavailable.', '',
     '| Check | CLI | Observed / runs | Latest | Evidence |', '|---|---|---|---|---|'];
   for (const { title, version, runs } of checks) {
     const last = runs.at(-1);
@@ -31,12 +33,13 @@ export function report(root) {
     lines.push('', '## Failed attempts including earlier harness versions', '');
     for (const f of failures) lines.push(`- [${f.title}](${f.run}/capabilities.md)`);
   }
-  if (!checks.length) throw new Error('No Codex results found. Run a Codex probe first.');
-  writeFileSync(join(root, 'codex.md'), lines.join('\n') + '\n');
-  writeFileSync(join(root, 'codex.json'), JSON.stringify(checks, null, 2) + '\n');
+  if (!checks.length) throw new Error('No results found for ' + name);
+  writeFileSync(join(root, provider + '.md'), lines.join('\n') + '\n');
+  writeFileSync(join(root, provider + '.json'), JSON.stringify(checks, null, 2) + '\n');
   return checks.length;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(report('.test-results'), 'checks in .test-results/codex.md and .test-results/codex.json');
+  const provider = process.argv[2] ?? 'codex';
+  console.log(report('.test-results', provider), 'checks in .test-results/' + provider + '.md and .json');
 }

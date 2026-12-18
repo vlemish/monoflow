@@ -23,6 +23,7 @@ describe('Claude subscription provider', () => {
     mocks.query.mockImplementation((arg: { prompt: unknown; options: Record<string, unknown> }) => {
       mocks.queryCalls.push(arg);
       return {
+        supportedAgents: async () => [],
         supportedModels: async () => [{ value: 'claude-test', displayName: 'Test' }],
         supportedCommands: async () => [{ name: 'review' }],
         close: vi.fn(),
@@ -35,7 +36,7 @@ describe('Claude subscription provider', () => {
     mocks.execFileSync.mockImplementation((exe: string, args: string[]) => {
       if (exe === 'which' || exe === 'where') return '/bin/claude';
       if (args[0] === '--version') return '2.1.0';
-      if (args[0] === 'auth') return JSON.stringify({ loggedIn: true, authMethod: 'claude_ai', subscriptionType: 'pro', claudeCodeVersion: '2.1.0' });
+      if (args[0] === 'auth') return JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro', claudeCodeVersion: '2.1.0' });
       throw new Error(`unexpected command ${exe} ${args.join(' ')}`);
     });
   });
@@ -68,5 +69,28 @@ describe('Claude subscription provider', () => {
     await expect(provider.history(id)).resolves.toEqual(['prior answer']);
     await provider.close();
     expect(emit).toHaveBeenCalledWith('in', 'result', expect.any(Object));
+  });
+
+  it('uses streaming input for callbacks, keeps the CLI pinned and relays structured output', async () => {
+    const emit = vi.fn();
+    const provider = createClaude(emit);
+    await provider.connect();
+    const id = await provider.start('/fixture');
+    mocks.query.mockImplementationOnce(({ prompt, options }) => ({
+      close: vi.fn(),
+      async *[Symbol.asyncIterator]() {
+        expect(options.permissionMode).toBe('default');
+        expect(options.strictMcpConfig).toBe(true);
+        expect(options.pathToClaudeCodeExecutable).toBe('/bin/claude');
+        const input = await prompt.next();
+        expect(input.value.message.content).toBe('ask');
+        await options.canUseTool('Write', {}, {});
+        yield { type:'result', subtype:'success', session_id:id, result:'', structured_output:{answer:1} };
+      },
+    }));
+    const reply = await provider.run(id, 'ask', { canUseTool: async () => ({ behavior:'deny', message:'fixture' }) });
+    expect(JSON.parse(reply.text)).toEqual({ answer: 1 });
+    expect(emit).toHaveBeenCalledWith('out', 'permission/deny', {});
+    await provider.close();
   });
 });

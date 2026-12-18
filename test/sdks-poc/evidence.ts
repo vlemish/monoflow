@@ -25,11 +25,14 @@ export function createEvidence(baseDir: string, provider: 'codex' | 'claude') {
       direction,
       name: /^[a-zA-Z0-9_./:-]{1,80}$/.test(name) ? name : 'other',
     };
-    for (const key of ['threadId', 'turnId', 'session_id', 'parent_tool_use_id']) {
+    for (const key of ['threadId', 'turnId', 'session_id', 'parent_tool_use_id', 'task_id', 'parent_task_id', 'tool_use_id', 'agent_id']) {
       const id = o[key];
       if (typeof id !== 'string' || !id) continue;
       if (!aliases.has(id)) aliases.set(id, 'id-' + (aliases.size + 1));
       event[key] = aliases.get(id)!;
+    }
+    if (provider === 'claude' && typeof o.subtype === 'string' && /^[a-z_]{1,64}$/.test(o.subtype)) {
+      event.subtype = o.subtype;
     }
     const token = o.tokenUsage as {total?: Record<string, unknown>; modelContextWindow?: unknown};
     const input = num(token?.total?.inputTokens);
@@ -41,7 +44,7 @@ export function createEvidence(baseDir: string, provider: 'codex' | 'claude') {
     const itemType = (o.item as {type?: unknown})?.type;
     if (typeof itemType === 'string' && /^[a-zA-Z]{1,50}$/.test(itemType)) event.itemType = itemType;
     const usage = (o.tokenUsage as {last?: unknown})?.last ?? o.usage ?? o;
-    for (const key of ['inputTokens', 'outputTokens', 'cachedInputTokens', 'reasoningOutputTokens', 'totalTokens', 'input_tokens', 'output_tokens']) {
+    for (const key of ['inputTokens', 'outputTokens', 'cachedInputTokens', 'reasoningOutputTokens', 'totalTokens', 'input_tokens', 'output_tokens', 'total_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) {
       const value = num((usage as Record<string,unknown>)[key]);
       if (value !== undefined) event[key] = value;
     }
