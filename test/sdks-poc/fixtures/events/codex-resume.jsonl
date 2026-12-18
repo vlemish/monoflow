@@ -1,0 +1,10 @@
+{"correlationId":"evt-115","direction":"in","name":"turn/started","threadId":"id-5"}
+{"correlationId":"evt-122","direction":"in","name":"item/agentMessage/delta","threadId":"id-5","turnId":"id-6"}
+{"correlationId":"evt-158","direction":"in","name":"thread/tokenUsage/updated","threadId":"id-5","turnId":"id-6","inputTokens":15465,"outputTokens":75,"totalTokens":15540}
+{"correlationId":"evt-161","direction":"in","name":"turn/completed","threadId":"id-5"}
+{"correlationId":"evt-168","direction":"out","name":"thread/resume","threadId":"id-5"}
+{"correlationId":"evt-174","direction":"in","name":"thread/tokenUsage/updated","threadId":"id-5","turnId":"id-6","inputTokens":15465,"outputTokens":75,"totalTokens":15540}
+{"correlationId":"evt-178","direction":"in","name":"turn/started","threadId":"id-5"}
+{"correlationId":"evt-183","direction":"in","name":"item/agentMessage/delta","threadId":"id-5","turnId":"id-7"}
+{"correlationId":"evt-209","direction":"in","name":"thread/tokenUsage/updated","threadId":"id-5","turnId":"id-7","inputTokens":15561,"outputTokens":29,"totalTokens":15590}
+{"correlationId":"evt-212","direction":"in","name":"turn/completed","threadId":"id-5"}

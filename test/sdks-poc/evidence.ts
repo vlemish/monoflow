@@ -1,3 +1,4 @@
+import { summarizeCodexUsage } from './usage.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EventSink } from './contract.js';
@@ -48,12 +49,16 @@ export function createEvidence(baseDir: string, provider: 'codex' | 'claude') {
     if (!finished) {
       finished = true;
       writeFileSync(join(runDir, 'communication.jsonl'), rows.length ? rows.join('\n') + '\n' : '', 'utf8');
-      writeFileSync(join(runDir, 'summary.json'), JSON.stringify({ provider, version, scenarios }, null, 2) + '\n', 'utf8');
+      const totals = provider === 'codex' ? summarizeCodexUsage(rows.map(line => JSON.parse(line))) : undefined;
+      const usage = totals?.turns ? totals : undefined;
+      writeFileSync(join(runDir, 'summary.json'), JSON.stringify({ provider, version, usage, scenarios }, null, 2) + '\n', 'utf8');
       const lines = ['# Capabilities', '', `Provider: ${provider} (${version})`, '', ...scenarios.map(s => {
         const status = s.outcome === 'passed' ? 'available' : 'unverified';
         const refs = s.end >= s.start && rows.length ? `communication.jsonl lines ${s.start}–${s.end}` : 'no communication events';
         return `- **${s.title}**: ${status} (${s.outcome}) — ${s.detail} ([${refs}](communication.jsonl))`;
       }), ''];
+      if (usage) lines.push('Observed Codex usage across ' + usage.turns + ' distinct turns: ' +
+        usage.inputTokens + ' input tokens, ' + usage.outputTokens + ' output tokens.', '');
       writeFileSync(join(runDir, 'capabilities.md'), lines.join('\n'), 'utf8');
     }
     return runDir;
