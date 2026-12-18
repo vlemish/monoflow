@@ -60,3 +60,16 @@ thread identifier. Reading thread status before replying exposed waitingOnApprov
 Declining prevented a write and accepting the exact allowlisted operation created the
 expected file. The clarification probe did not observe the expected blocking question
 callback in default mode. Keep conversational review requests separate from tool approval.
+
+## Pipeline and artifacts
+
+A structured skill input in solo mode returned the expected proposal. CHANGE lower
+produced revision 2 without a file. After a fresh App Server resumed the conversation,
+APPROVE 2 produced the correct artifact and stamp. The patch was present both live
+and in the saved approval turn. The server identified the fixture AGENTS.md.
+Commands referenced both stage skills, but no dedicated skill lifecycle event was
+observed. This run verifies behavior, not automatic stage detection or enforcement.
+
+A thread-scoped local MCP server was discoverable and a direct tool call round-tripped
+a structured stage marker. This supports an explicit reporting channel. An orchestrator
+would still need to emit the markers. No global configuration was modified.

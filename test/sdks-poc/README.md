@@ -68,3 +68,7 @@ actual results. See [findings](FINDINGS.md).
 The `permissions` probe exercises two shell decisions. It allows only the fixture's
 exact touch command in the temporary working directory. The separate `clarification`
 probe checks question callbacks and asynchronous question metadata.
+
+`npm run test:probes -- -t pipeline` uses a temporary writable workspace for a solo
+skill invocation, revision, restart and publication. The separate `mcp` experiment
+registers a temporary echo tool and calls it directly without sending a prompt.

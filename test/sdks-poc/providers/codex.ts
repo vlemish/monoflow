@@ -9,6 +9,7 @@ type Turn = Pending<SessionReply> & { text: string; turnId?: string };
 const settings = { model: 'gpt-6-luna', modelProvider: 'openai', approvalPolicy: 'on-request', sandbox: 'read-only' };
 
 export interface CodexClient extends Provider {
+  turn(id: string, input: unknown[], options?: { model?: string; outputSchema?: unknown }): Promise<SessionReply>;
   rpc(method: string, params?: unknown): Promise<any>;
 }
 export type ServerCall = (method: string, params: any) => Promise<unknown>;
@@ -169,7 +170,8 @@ export function createCodex(emit: EventSink, options: {
       const { thread } = await request('thread/start', { cwd, ...settings });
       return thread.id;
     },
-    async send(id, prompt) {
+    send(id, prompt) { return this.turn(id, [{ type: 'text', text: prompt }]); },
+    async turn(id, input, options = {}) {
       if (turns.has(id)) throw new Error('A Codex turn is already active');
       const reply = new Promise<SessionReply>((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -178,7 +180,7 @@ export function createCodex(emit: EventSink, options: {
         }, timeout);
         turns.set(id, { resolve, reject, timer, text: '' });
       });
-      const started = request('turn/start', { threadId: id, effort: 'medium', input: [{ type: 'text', text: prompt }] })
+      const started = request('turn/start', { threadId: id, effort: 'medium', input, ...options })
         .then(({ turn }) => {
           const current = turns.get(id);
           if (current) current.turnId = turn.id;
