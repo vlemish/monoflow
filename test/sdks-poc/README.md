@@ -38,6 +38,11 @@ Install the isolated dependencies with `npm ci`. Run `npm run check` for type ch
 Vitest's default configuration selects offline unit tests only. Live experiments require
 the separate `vitest.live.ts` configuration. Keep local reports under `.test-results/`.
 
+## Claude handoff
+
+Follow the [Claude-only runbook](../../docs/claude-feasibility.md). Start with
+`npm run test:claude:preflight`. The combined integration command includes both providers.
+
 ## Explicit provider checks
 
 ```sh
@@ -56,14 +61,13 @@ overage options in your account before live runs. No API key fallback is impleme
 
 Inspect the printed evidence directory for the Markdown matrix, JSON summary and redacted
 JSONL event sequence. Blocked scenarios appear as skipped in Vitest. Check the report even
-when the process exits successfully. The adapters are limited to read-only probes here.
-Use the separate guided runner for the write and approval workflow.
+when the process exits successfully. The basic checks use read-only tasks. Advanced probes include controlled fixture writes.
 
 Run `npm run test:probes -- -t inspection` for Codex-only metadata checks without turns.
 Select `lifecycle`, `reconnect` (Unix only) or `agents` to exercise live work. These probes
 consume subscription usage. Each logs observed and unverified capabilities independently.
 A successful Vitest process means the experiment completed. Read its observations for the
-actual results. See [findings](FINDINGS.md).
+actual results. See [Codex findings](../../docs/codex-feasibility.md).
 
 The `permissions` probe exercises two shell decisions. It allows only the fixture's
 exact touch command in the temporary working directory. The separate `clarification`

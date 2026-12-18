@@ -44,7 +44,11 @@ Windows transport, gap-free replay, recovery during a pending approval and conti
 
 Use `thread/tokenUsage/updated` with the owning thread ID. Keep cumulative counters per thread and the context window separately. `account/rateLimits/read` exposed quota usage and reset time. In one instrumented run the parent total matched the parent's own samples, excluding a child whose usage was separately visible. Recheck attribution for nested agents and other versions.
 
-Resume replayed an earlier usage notification. A tool-heavy turn also produced several distinct last-call samples. Summing notifications can overcount, while keeping just the last call can undercount. Use cumulative snapshots, retain a baseline for already-started sessions, and handle resets before calculating deltas. The [replay fixture](../test/sdks-poc/fixtures/events/codex-resume.jsonl) uses aliases local to one capture.
+Resume replayed an earlier usage notification. In C05, adding that duplicate would have overstated usage by 15,465 input tokens and 75 output tokens. A tool-heavy turn also produced several distinct last-call samples. Summing notifications can overcount, while keeping just the last call can undercount. Use cumulative snapshots, retain a baseline for already-started sessions, and handle resets before calculating deltas. The [replay fixture](../test/sdks-poc/fixtures/events/codex-resume.jsonl) uses aliases local to one capture.
+
+## Failure handling
+
+An unknown thread ID returned an RPC error (I03). The offline transport tests verify that the client rejects outstanding work on disconnect and ignores unrelated turns and duplicate completions. They do not simulate a full VS Code crash.
 
 ## Reproduce the evidence
 
@@ -60,3 +64,73 @@ npm run test:report
 ```
 
 Read `.test-results/codex.md` and the linked per-run records. Completion of an exploratory test means it recorded observations. Inspect each outcome. The original local report contained 63 check labels, with 52 latest passes, 10 inconclusive results and the earlier proxy failure. These include retries and superseded checks. They are not a percentage of product requirements.
+
+## Recorded check matrix
+
+Snapshot of the local runs for CLI 0.163.0. The observed count includes earlier attempts with different prompts or filters. A later targeted diagnostic explained the F08 failures. The original inconclusive labels are preserved below.
+
+| ID | Check | Observed / attempts | Latest |
+|---|---|---:|---|
+| A02 | Connect subscription preflight | 2/2 | passed |
+| A04 | Send one random echo | 1/1 | passed |
+| B01 | Models | 2/2 | passed |
+| B02 | Efforts and input modalities | 1/1 | passed |
+| B03 | Default model identified | 1/1 | passed |
+| B05 | Turn model override reflected by resume | 2/2 | passed |
+| C04 | History of one random echo | 1/1 | passed |
+| C05 | Resume after close and recreate | 1/1 | passed |
+| C06-events | Same turn completion delivered to new client | 1/1 | passed |
+| C06-history | Recovered final message from original thread | 1/1 | passed |
+| C06-status | Second client joined active thread after first disconnected | 1/1 | passed |
+| C08 | Independent server finds persisted thread by cwd | 1/2 | passed |
+| C09 | Independent server sees active status during turn | 0/2 | inconclusive |
+| C13 | Fork retains assistant message | 2/2 | passed |
+| E01 | Structured command approval | 2/2 | passed |
+| E03 | Narrowly approved fixture write | 1/2 | passed |
+| E04 | Rejected fixture write | 2/2 | passed |
+| E05 | Question callback and supplied answer | 0/1 | inconclusive |
+| E07 | Interrupted turn confirmed by provider | 2/2 | passed |
+| E10 | Runtime waitingOnApproval during callback | 2/2 | passed |
+| F03 | Child ID in parent history | 2/2 | passed |
+| F04 | Parent relationship in child metadata | 2/2 | passed |
+| F06 | Child deltas delivered to parent client | 2/2 | passed |
+| F08 | Direct child turn with independent marker | 0/2 | inconclusive |
+| F08-active | Private marker returned in child assistant message | 0/1 | inconclusive |
+| F08-steer | Targeted steering accepted during child turn | 0/1 | inconclusive |
+| F10 | Proposal in child transcript | 2/2 | passed |
+| F11 | Independent app server can read child proposal | 2/2 | passed |
+| G04 | Context window metadata | 1/1 | passed |
+| G05 | Separate parent and child usage events | 2/2 | passed |
+| G06 | Parent total equals its own observed samples with distinct child usage | 1/1 | passed |
+| G08 | Quota usage and reset time | 1/1 | passed |
+| H01 | Discover all fixture skills | 2/2 | passed |
+| H04 | Structured skill input and proposal | 1/1 | passed |
+| H06 | Dedicated skill lifecycle notification | 0/1 | inconclusive |
+| H10 | Explicit refresh sees edited metadata | 1/1 | passed |
+| I03 | Unknown thread rejected by RPC | 1/1 | passed |
+| J02 | Non-Git thread with requested cwd | 1/1 | passed |
+| J03 | Referenced workspace file read | 1/1 | passed |
+| J04 | Selection included as text | 1/2 | passed |
+| J05 | Combined file, selection and schema prompt (superseded by J03 and J04) | 0/1 | inconclusive |
+| J09 | Structured read command action | 1/2 | passed |
+| J10 | Loaded local AGENTS.md | 1/1 | passed |
+| K05 | Three turns started before first completion | 2/2 | passed |
+| K07 | Other two replies isolated | 2/2 | passed |
+| L01 | Child role | 0/2 | inconclusive |
+| L02 | Resolved model on child activity | 2/2 | passed |
+| L03 | Assigned instructions | 0/2 | inconclusive |
+| L07 | Child command history | 2/2 | passed |
+| M02-read | Both stage instruction files referenced in commands | 1/1 | passed |
+| M07 | Correct proposal at approval gate | 1/2 | inconclusive |
+| M10 | Revised proposal without publication | 1/1 | passed |
+| M12 | Recovered pending review and published approved revision | 1/1 | passed |
+| N03 | Live result path and patch | 1/1 | passed |
+| N08 | Patch retained in approval turn history | 1/1 | passed |
+| O01 | Repository skill source and description | 1/1 | passed |
+| O03 | Same-name duplicate sources visible | 1/1 | passed |
+| P01 | Thread-local MCP server and tool visible | 1/1 | passed |
+| P01-list | MCP server listing endpoint | 1/1 | passed |
+| P04 | Structured stage marker returned via MCP | 1/1 | passed |
+| P05-list | Hook listing endpoint | 1/1 | passed |
+| P09 | Schema-constrained output keys | 2/2 | passed |
+| reconnect | Initial stdio proxy handshake (superseded by C06) | 0/1 | failed |
