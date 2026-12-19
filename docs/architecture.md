@@ -35,7 +35,7 @@ flowchart LR
   App -.-> Storage[Storage adapters]
 ```
 
-The shell registers an empty tree and opens a themed editor. SQLite runs in tests only. The [existing task store](components/task_store.md) remains disconnected from the shell.
+The native tree and Preact editors use [direct sessions](features/direct_sessions.md). A SQLite worker stores task snapshots. The legacy Memento store remains disconnected.
 
 ## Intended project structure
 
@@ -89,7 +89,7 @@ sequenceDiagram
   W->>H: Connected
 ```
 
-## Planned state and execution lifecycle
+## State and execution lifecycle
 
 ```mermaid
 flowchart TD
@@ -103,7 +103,7 @@ flowchart TD
   Restore --> Resume[User chooses to resume]
 ```
 
-## Planned storage
+## Storage direction
 
 ```mermaid
 flowchart LR

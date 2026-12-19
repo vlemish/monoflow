@@ -20,4 +20,4 @@ Use one SQLite database in globalStorageUri per extension storage environment. C
 
 Store task metadata, drafts, session identifiers, completed messages, tool metadata, agent relationships, decisions and usage. Deduplicate replayed usage. Discard individual streaming chunks. Leave native recovery data with the provider. Keep artifacts and large outputs in files referenced by the database. Use VS Code settings and storage for preferences and UI state.
 
-Add migrations with each feature. Keep blocking database work off the host event loop. The current [Memento store](../components/task_store.md) writes the entire array on update. The foundation neither migrates existing records nor opens a production database.
+Add migrations with each feature. Keep blocking database work off the host event loop. The current [Memento store](../components/task_store.md) writes the entire array on update. Direct sessions use a [SQLite catalog](../components/session_catalog.md) with no legacy migration.

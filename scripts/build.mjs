@@ -8,6 +8,8 @@ const jobs = [
     bundle: true,
     platform: 'node',
     format: 'cjs',
+    define: { 'import.meta.url': 'moduleUrl' },
+    banner: { js: 'const moduleUrl = require("node:url").pathToFileURL(__filename).href;' },
     external: ['vscode'],
     outdir: 'dist',
     entryNames: '[name]',
