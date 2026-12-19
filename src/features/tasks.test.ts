@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { catalog } from '../adapters/catalog.js';
 import { newConversation, newTask, recover } from './tasks.js';
 import { fake } from '../adapters/fake.js';
+
 const input = {
   type: 'create',
   provider: 'claude',
@@ -14,10 +15,12 @@ const input = {
   draft: { text: 'Fix', attachments: [] },
   title: '',
 } as const;
-const create = () =>
+
+const createTestTask = () =>
   newTask({ ...input, references: [...input.references], draft: { text: 'Fix', attachments: [] } });
+
 it('keeps conversations and references independent', async () => {
-  const task = create();
+  const task = createTestTask();
   task.conversations.push(
     newConversation({
       type: 'add',
@@ -27,45 +30,55 @@ it('keeps conversations and references independent', async () => {
       draft: { text: 'Review', attachments: [] },
     }),
   );
-  const [a, b] = task.conversations;
-  expect(a.id).not.toBe(b.id);
+
+  const [initialConversation, reviewConversation] = task.conversations;
+  expect(initialConversation.id).not.toBe(reviewConversation.id);
   expect(task.references).toEqual(['A', 'https://example.org']);
+
   const events = [];
   for await (const event of fake.run({
-    id: b.id,
+    id: reviewConversation.id,
     root: task.root,
-    settings: b.settings,
-    prompt: b.draft.text,
+    settings: reviewConversation.settings,
+    prompt: reviewConversation.draft.text,
     signal: new AbortController().signal,
     approve: async () => false,
   }))
     events.push(event);
+
   expect(events.at(-1)).toEqual({ type: 'delta', text: 'Review' });
-  expect(a.draft.text).toBe('Fix');
+  expect(initialConversation.draft.text).toBe('Fix');
 });
+
 it('persists drafts, scopes roots, invalidates approvals and rejects stale saves', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'monoflow-'));
-  const path = join(dir, 'tasks.db');
-  const db = catalog(path);
-  const other = catalog(path);
+  const directory = mkdtempSync(join(tmpdir(), 'monoflow-'));
+  const path = join(directory, 'tasks.db');
+  const originalCatalog = catalog(path);
+  const secondCatalog = catalog(path);
+
   try {
-    const task = create();
-    const [c] = task.conversations;
-    c.status = 'waiting';
-    c.approvals.push({ id: '1', title: 'edit', detail: 'file' });
-    db.save(task);
-    expect(other.list(['/else'])).toEqual([]);
-    const saved = recover(other.list(['/repo'])[0]);
-    expect(saved.conversations[0]).toMatchObject({
+    const task = createTestTask();
+    const [conversation] = task.conversations;
+    conversation.status = 'waiting';
+    conversation.approvals.push({ id: '1', title: 'edit', detail: 'file' });
+
+    originalCatalog.save(task);
+
+    expect(secondCatalog.list(['/else'])).toEqual([]);
+
+    const restoredTask = recover(secondCatalog.list(['/repo'])[0]);
+
+    expect(restoredTask.conversations[0]).toMatchObject({
       status: 'interrupted',
       approvals: [],
-      draft: c.draft,
+      draft: conversation.draft,
     });
-    db.save(task);
-    expect(() => other.save(saved)).toThrow(/another window/);
+
+    originalCatalog.save(task);
+    expect(() => secondCatalog.save(restoredTask)).toThrow(/another window/);
   } finally {
-    db.close();
-    other.close();
-    rmSync(dir, { recursive: true });
+    originalCatalog.close();
+    secondCatalog.close();
+    rmSync(directory, { recursive: true });
   }
 });
