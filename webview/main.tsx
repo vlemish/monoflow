@@ -23,48 +23,17 @@ const markdownRenderer = new MarkdownIt({
 markdownRenderer.disable('image');
 const name = (path: string) => path.split(/[\\/]/).at(-1);
 function TranscriptEntry({ entry, task }: { entry: Entry; task: Task }) {
-  function handleMarkdownLink(event: MouseEvent) {
-    const anchor = (event.target as Element).closest('a');
-    if (!anchor) return;
-    event.preventDefault();
-    const href = anchor.getAttribute('href') ?? '';
-    if (/^https?:/i.test(href)) post({ type: 'link', url: href });
-    else openFile(decodeURI(href));
-  }
   const copyEntryText = () => navigator.clipboard.writeText(entry.text);
   const openFile = (path: string, line?: number) =>
     post({ type: 'file', path, root: task.root, line });
+
   return (
     <article class={entry.kind}>
-      {entry.kind === 'tool' ? (
-        <details>
-          <summary>{entry.title}</summary>
-          <pre>{entry.text}</pre>
-          <button onClick={copyEntryText}>Copy output</button>
-        </details>
-      ) : entry.kind === 'assistant' ? (
-        <>
-          <div class="row">
-            <strong>Assistant</strong>
-            <button class="link" onClick={copyEntryText}>
-              Copy
-            </button>
-          </div>
-          <div
-            onClick={handleMarkdownLink}
-            dangerouslySetInnerHTML={{ __html: markdownRenderer.render(entry.text) }}
-          />
-        </>
-      ) : (
-        <>
-          {entry.kind === 'user' && <strong>You</strong>}
-          <div class="plain">{entry.text}</div>
-        </>
-      )}
-      {entry.attachments?.map((a) => (
-        <button class="link" onClick={() => openFile(a.path, a.line)}>
-          {a.path}
-          {a.line ? ' · ' + a.line : ''}
+      <TranscriptContent entry={entry} onCopy={copyEntryText} onOpenFile={openFile} />
+      {entry.attachments?.map((attachment) => (
+        <button class="link" onClick={() => openFile(attachment.path, attachment.line)}>
+          {attachment.path}
+          {attachment.line ? ' · ' + attachment.line : ''}
         </button>
       ))}
       {entry.files?.map((path) => (
@@ -75,6 +44,65 @@ function TranscriptEntry({ entry, task }: { entry: Entry; task: Task }) {
     </article>
   );
 }
+
+function TranscriptContent({
+  entry,
+  onCopy,
+  onOpenFile,
+}: {
+  entry: Entry;
+  onCopy: () => void;
+  onOpenFile: (path: string) => void;
+}) {
+  if (entry.kind === 'tool') {
+    return (
+      <details>
+        <summary>{entry.title}</summary>
+        <pre>{entry.text}</pre>
+        <button onClick={onCopy}>Copy output</button>
+      </details>
+    );
+  }
+
+  if (entry.kind === 'assistant') {
+    return (
+      <>
+        <div class="row">
+          <strong>Assistant</strong>
+          <button class="link" onClick={onCopy}>
+            Copy
+          </button>
+        </div>
+        <div
+          onClick={(event) => handleMarkdownLink(event, onOpenFile)}
+          dangerouslySetInnerHTML={{ __html: markdownRenderer.render(entry.text) }}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      {entry.kind === 'user' && <strong>You</strong>}
+      <div class="plain">{entry.text}</div>
+    </>
+  );
+}
+
+function handleMarkdownLink(event: MouseEvent, openFile: (path: string) => void) {
+  const anchor = (event.target as Element).closest('a');
+  if (!anchor) return;
+
+  event.preventDefault();
+  const href = anchor.getAttribute('href') ?? '';
+  if (/^https?:/i.test(href)) {
+    post({ type: 'link', url: href });
+    return;
+  }
+
+  openFile(decodeURI(href));
+}
+
 function Chat({ task, conversation }: { task: Task; conversation: Conversation }) {
   const c = conversation;
   const log = useRef<HTMLDivElement>(null);
