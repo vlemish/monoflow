@@ -4,11 +4,13 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ExtensionMessage, WebviewMessage } from '../shared/protocol.js';
 
 const MAX_TEXT = 200_000;
+
 type ContextMessage = Extract<WebviewMessage, { type: 'attach' | 'file' | 'files' | 'link' }>;
 
 export class WorkspaceContext implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private last = vscode.window.activeTextEditor;
+
   constructor() {
     this.disposables.push(
       vscode.window.onDidChangeActiveTextEditor((e) => {
@@ -16,6 +18,7 @@ export class WorkspaceContext implements vscode.Disposable {
       }),
     );
   }
+
   dispose(): void {
     for (const item of this.disposables) item.dispose();
   }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'preact/hooks';
 import { ExtensionMessageSchema, type WebviewMessage } from '../src/shared/protocol.js';
 import type { Conversation, Task, Provider, Draft, Settings } from '../src/domain/session.js';
+
 interface Props {
   task?: Task;
   conversation?: Conversation;

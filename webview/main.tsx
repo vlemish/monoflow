@@ -10,19 +10,25 @@ import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js/lib/common';
 import './style.css';
 import { Composer } from './composer.js';
+
 declare function acquireVsCodeApi(): { postMessage(message: WebviewMessage): void };
 
 const host = acquireVsCodeApi();
 const post = (message: WebviewMessage) => host.postMessage(message);
+
 type Snapshot = Extract<ExtensionMessage, { type: 'snapshot' }>;
+
 const markdownRenderer = new MarkdownIt({
   html: false,
   linkify: true,
   highlight: (code, lang) =>
     lang && hljs.getLanguage(lang) ? hljs.highlight(code, { language: lang }).value : '',
 });
+
 markdownRenderer.disable('image');
+
 const name = (path: string) => path.split(/[\\/]/).at(-1);
+
 function TranscriptEntry({ entry, task }: { entry: Entry; task: Task }) {
   const copyEntryText = () => navigator.clipboard.writeText(entry.text);
   const openFile = (path: string, line?: number) =>
@@ -165,6 +171,7 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
     </>
   );
 }
+
 function TaskView({ task, conversationId }: { task: Task; conversationId?: string }) {
   const conversation =
     task.conversations.find((item) => item.id === conversationId) ?? task.conversations[0];
@@ -341,6 +348,7 @@ function Dashboard({ data }: { data: Snapshot }) {
     </main>
   );
 }
+
 function renderWorkspaceView(data: Snapshot, task: Task | undefined) {
   if (task) return <TaskView task={task} conversationId={data.id} />;
   if (data.taskId) return <p>Reopen this task’s workspace folder.</p>;
@@ -380,4 +388,5 @@ function App() {
     </>
   );
 }
+
 render(<App />, document.getElementById('app')!);

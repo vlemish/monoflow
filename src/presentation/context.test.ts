@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { mkdtemp, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import { WorkspaceContext } from './context.js';
 import * as vscode from 'vscode';
+
 vi.mock('vscode', () => ({
   window: { onDidChangeActiveTextEditor: () => ({ dispose() {} }) },
   workspace: { workspaceFolders: [{ uri: { fsPath: '' } }], openTextDocument: vi.fn() },

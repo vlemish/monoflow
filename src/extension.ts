@@ -21,7 +21,9 @@ interface View {
   id?: string;
   root?: string;
 }
+
 let close: (() => Promise<void>) | undefined;
+
 export function deactivate() {
   return close?.();
 }
@@ -220,6 +222,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   };
 }
+
 function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
   const asset = (file: string) =>
     webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'dist', file));
