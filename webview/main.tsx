@@ -11,6 +11,7 @@ import hljs from 'highlight.js/lib/common';
 import './style.css';
 import { Composer } from './composer.js';
 declare function acquireVsCodeApi(): { postMessage(message: WebviewMessage): void };
+
 const host = acquireVsCodeApi();
 const post = (message: WebviewMessage) => host.postMessage(message);
 type Snapshot = Extract<ExtensionMessage, { type: 'snapshot' }>;
