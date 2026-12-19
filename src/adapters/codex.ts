@@ -5,8 +5,10 @@ import type { Agent, AgentEvent, Run } from '../ports/agent.js';
 import type { CodexNotification, CodexRpcResult } from './codex.protocol.js';
 import {
   CodexApprovalDecision,
+  CodexApprovalPolicy,
   CodexItemType,
   CodexMethod,
+  CodexSandboxType,
   CodexTurnStatus,
 } from './codex.protocol.js';
 import { PermissionMode } from '../domain/session.constants.js';
@@ -172,7 +174,34 @@ export class Codex implements Agent {
 
     if (permission !== PermissionMode.Default) {
       options.sandbox = permission;
-      options.approvalPolicy = permission === PermissionMode.ReadOnly ? 'never' : 'on-request';
+      options.approvalPolicy = getApprovalPolicy(permission);
+    }
+
+    return options;
+  }
+
+  async models(): Promise<string[]> {
+    await (this.ready ??= this.connect());
+    const modelNames: string[] = [];
+    let cursor: string | undefined;
+
+    do {
+      const page = await this.rpc(CodexMethod.ModelList, { cursor });
+      for (const model of page.data ?? []) modelNames.push(model.id);
+      cursor = page.nextCursor;
+    } while (cursor);
+
+    return modelNames;
+  }
+
+  private createTurnOptions(request: Run) {
+    const { model, permission } = request.settings;
+    const options: Record<string, unknown> = {};
+    if (model) options.model = model;
+
+    if (permission !== PermissionMode.Default) {
+      options.approvalPolicy = getApprovalPolicy(permission);
+      options.sandboxPolicy = createSandboxPolicy(request.root, permission);
     }
 
     return options;
@@ -211,8 +240,10 @@ export class Codex implements Agent {
     request.signal.addEventListener('abort', abort, { once: true });
 
     try {
+      const turnOptions = this.createTurnOptions(request);
       const { turn } = await this.rpc(CodexMethod.TurnStart, {
         threadId,
+        ...turnOptions,
         input: [{ type: CodexItemType.Text, text: request.prompt }],
       });
 
@@ -237,6 +268,7 @@ export class Codex implements Agent {
       if (value instanceof Error) throw value;
       const { method, params } = value as CodexNotification;
       if (params.turnId && params.turnId !== turnId) continue;
+      if (params.turn?.id && params.turn.id !== turnId) continue;
 
       const item = params.item;
 
@@ -283,4 +315,14 @@ export class Codex implements Agent {
   dispose() {
     this.shutdown(Error('Codex disposed'));
   }
+}
+
+function getApprovalPolicy(permission: Run['settings']['permission']) {
+  if (permission === PermissionMode.ReadOnly) return CodexApprovalPolicy.Never;
+  return CodexApprovalPolicy.OnRequest;
+}
+
+function createSandboxPolicy(root: string, permission: Run['settings']['permission']) {
+  if (permission === PermissionMode.ReadOnly) return { type: CodexSandboxType.ReadOnly };
+  return { type: CodexSandboxType.WorkspaceWrite, writableRoots: [root], networkAccess: false };
 }

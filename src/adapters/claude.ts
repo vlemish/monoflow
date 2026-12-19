@@ -22,6 +22,43 @@ export class Claude implements Agent {
 
   constructor(private readonly executable: string) {}
 
+  async models(root: string) {
+    let release!: () => void;
+    const done = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stream = query({
+      // Hold the input open for discovery without sending a user turn.
+      prompt: {
+        [Symbol.asyncIterator]() {
+          return {
+            async next() {
+              await done;
+              return { done: true as const, value: undefined };
+            },
+          };
+        },
+      },
+      options: {
+        cwd: root,
+        pathToClaudeCodeExecutable: this.executable,
+        tools: [],
+        strictMcpConfig: true,
+        settingSources: ['user', 'project', 'local'],
+      },
+    });
+    this.activeStreams.add(stream);
+    const timeout = setTimeout(() => stream.close(), 30000);
+    try {
+      return (await stream.supportedModels()).map((model) => model.value);
+    } finally {
+      clearTimeout(timeout);
+      release();
+      this.activeStreams.delete(stream);
+      stream.close();
+    }
+  }
+
   async *run(request: Run): AsyncIterable<AgentEvent> {
     const options = this.createOptions(request);
     const stream = query({
@@ -72,7 +109,7 @@ export class Claude implements Agent {
       pathToClaudeCodeExecutable: this.executable,
       settingSources: ['user', 'project', 'local'],
       strictMcpConfig: true,
-      ...(readOnly ? { tools: ['Read', 'Glob', 'Grep', 'LS', 'Skill'] } : {}),
+      ...(readOnly ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
       ...(!useProviderDefaultPermissions && permissionMode ? { permissionMode } : {}),
       ...(request.settings.model ? { model: request.settings.model } : {}),
       includePartialMessages: true,

@@ -49,22 +49,41 @@ export async function activate(context: vscode.ExtensionContext) {
       for (const [key, view] of views) if (view.panel.visible) snapshot(key, view);
     }, 60);
   }
+  const drafts = new Map<string, NodeJS.Timeout>();
+  function queueDraft(task: Task) {
+    clearTimeout(drafts.get(task.id));
+    drafts.set(
+      task.id,
+      setTimeout(() => {
+        void save(task).catch((error) =>
+          vscode.window.showErrorMessage('Draft could not be saved. ' + String(error)),
+        );
+      }, 180),
+    );
+  }
   const save = (task: Task) => {
+    clearTimeout(drafts.get(task.id));
+    drafts.delete(task.id);
     task.updated = Date.now();
     return database.save(task);
   };
-  const execution = new Execution(
-    {
-      claude: new Claude(config.get('claudeExecutable', 'claude')),
-      codex: new Codex(config.get('codexExecutable', 'codex')),
-    },
-    save,
-    refresh,
-  );
+  const agents = {
+    claude: new Claude(config.get('claudeExecutable', 'claude')),
+    codex: new Codex(config.get('codexExecutable', 'codex')),
+  };
+  const execution = new Execution(agents, save, refresh);
   close = async () => {
     clearTimeout(timer);
-    execution.dispose();
-    await database.close();
+    await execution.dispose();
+    clearTimeout(timer);
+    try {
+      const pendingDrafts = [...drafts.keys()]
+        .map((taskId) => tasks.get(taskId))
+        .filter((task): task is Task => !!task);
+      await Promise.all(pendingDrafts.map(save));
+    } finally {
+      await database.close();
+    }
   };
   function snapshot(key: string, view: View) {
     const available = roots();
@@ -73,7 +92,7 @@ export async function activate(context: vscode.ExtensionContext) {
       .sort((firstTask, secondTask) => secondTask.updated - firstTask.updated);
     const payload: ExtensionMessage = {
       type: 'snapshot',
-      tasks: list,
+      tasks: list.map((task) => projectTask(task, key, view.id)),
       roots: available,
       taskId: key || undefined,
       id: view.id,
@@ -81,6 +100,30 @@ export async function activate(context: vscode.ExtensionContext) {
     };
     void view.panel.webview.postMessage(payload);
   }
+  function projectTask(task: Task, taskId: string, selectedConversationId?: string): Task {
+    const visibleConversationId = selectedConversationId ?? task.conversations[0].id;
+    return {
+      ...task,
+      conversations: task.conversations.map((conversation) =>
+        shouldIncludeConversationDetails(taskId, visibleConversationId, conversation.id)
+          ? conversation
+          : omitConversationDetails(conversation),
+      ),
+    };
+  }
+
+  function shouldIncludeConversationDetails(
+    taskId: string,
+    visibleConversationId: string,
+    conversationId: string,
+  ) {
+    return taskId !== '' && visibleConversationId === conversationId;
+  }
+
+  function omitConversationDetails(conversation: Task['conversations'][number]) {
+    return { ...conversation, entries: [], approvals: [], draft: { text: '', attachments: [] } };
+  }
+
   function getTask(id: string) {
     const task = tasks.get(id);
     if (!task || !roots().includes(task.root))
@@ -92,6 +135,11 @@ export async function activate(context: vscode.ExtensionContext) {
     reply: (message: ExtensionMessage) => void,
   ) {
     switch (message.type) {
+      case 'models': {
+        if (!roots().includes(message.root)) throw Error('Choose an open folder.');
+        const models = await agents[message.provider].models(message.root);
+        return reply({ type: 'models', provider: message.provider, models });
+      }
       case 'files':
       case 'file':
       case 'attach':
@@ -121,7 +169,16 @@ export async function activate(context: vscode.ExtensionContext) {
       WebviewMessage,
       {
         type:
-          'ready' | 'connected' | 'files' | 'file' | 'attach' | 'link' | 'open' | 'create' | 'add';
+          | 'ready'
+          | 'connected'
+          | 'models'
+          | 'files'
+          | 'file'
+          | 'attach'
+          | 'link'
+          | 'open'
+          | 'create'
+          | 'add';
       }
     >,
     task: Task,
@@ -138,7 +195,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     conversation.draft = message.draft;
     if (!active) conversation.settings = message.settings;
-    if (message.type === 'save') return save(task);
+    if (message.type === 'save') return queueDraft(task);
 
     return execution.start(task, conversation);
   }

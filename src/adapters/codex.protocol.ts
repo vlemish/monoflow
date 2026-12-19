@@ -2,6 +2,7 @@ export const CodexMethod = {
   Initialize: 'initialize',
   Initialized: 'initialized',
   AccountRead: 'account/read',
+  ModelList: 'model/list',
   ThreadResume: 'thread/resume',
   ThreadStart: 'thread/start',
   TurnStart: 'turn/start',
@@ -21,6 +22,16 @@ export const CodexItemType = {
   Reasoning: 'reasoning',
 } as const;
 
+export const CodexApprovalPolicy = {
+  Never: 'never',
+  OnRequest: 'on-request',
+} as const;
+
+export const CodexSandboxType = {
+  ReadOnly: 'readOnly',
+  WorkspaceWrite: 'workspaceWrite',
+} as const;
+
 export const CodexTurnStatus = {
   Completed: 'completed',
 } as const;
@@ -31,6 +42,8 @@ export const CodexApprovalDecision = {
 } as const;
 
 export interface CodexRpcResult {
+  data?: { id: string }[];
+  nextCursor?: string;
   thread?: { id: string };
   turn?: { id: string };
   account?: { type: string };
@@ -51,6 +64,6 @@ export interface CodexNotification {
     turnId?: string;
     delta?: string;
     item?: CodexThreadItem;
-    turn?: { status: string; error?: { message: string } };
+    turn?: { id?: string; status: string; error?: { message: string } };
   };
 }

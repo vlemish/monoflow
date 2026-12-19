@@ -9,6 +9,7 @@ interface ActiveTurn {
   pendingDecisions: Map<string, (allow: boolean) => void>;
   root: string;
   conversation: Conversation;
+  lastCheckpoint: number;
 }
 
 function formatAttachment(file: Attachment) {
@@ -41,6 +42,8 @@ function appendAssistantText(turn: ActiveTurn, text: string) {
 
 export class Execution {
   private activeTurns = new Map<string, ActiveTurn>();
+  private runningTurns = new Set<Promise<void>>();
+  private closed = false;
 
   constructor(
     private agents: Agents,
@@ -67,12 +70,26 @@ export class Execution {
     resolveDecision(allow);
   }
 
-  dispose() {
+  async dispose() {
+    this.closed = true;
     for (const conversationId of this.activeTurns.keys()) this.stop(conversationId);
     for (const agent of Object.values(this.agents)) agent.dispose();
+    await Promise.allSettled(this.runningTurns);
   }
 
-  async start(task: Task, conversation: Conversation) {
+  start(task: Task, conversation: Conversation) {
+    if (this.closed) return Promise.reject(Error('Execution host is closing'));
+
+    const turnPromise = this.execute(task, conversation);
+    this.runningTurns.add(turnPromise);
+    void turnPromise.then(
+      () => this.runningTurns.delete(turnPromise),
+      () => this.runningTurns.delete(turnPromise),
+    );
+    return turnPromise;
+  }
+
+  private async execute(task: Task, conversation: Conversation) {
     const draft = conversation.draft;
     const turn = this.beginTurn(task, conversation, draft);
 
@@ -98,6 +115,7 @@ export class Execution {
       pendingDecisions: new Map(),
       root: task.root,
       conversation,
+      lastCheckpoint: Date.now(),
     };
     this.activeTurns.set(conversation.id, turn);
 
@@ -132,6 +150,11 @@ export class Execution {
 
       await this.applyEvent(task, turn, event);
       this.refresh();
+
+      if (Date.now() - turn.lastCheckpoint >= 1500) {
+        await this.save(task);
+        turn.lastCheckpoint = Date.now();
+      }
     }
   }
 
@@ -201,7 +224,10 @@ export class Execution {
   private recordFailure(turn: ActiveTurn, draft: Draft, error: unknown) {
     const { conversation } = turn;
     conversation.status = ConversationStatus.Failed;
-    appendEntry(turn, { kind: EntryKind.Error, text: String(error) });
+    appendEntry(turn, {
+      kind: EntryKind.Error,
+      text: describeFailure(error, conversation.provider),
+    });
 
     if (!conversation.draft.text && !conversation.draft.attachments.length)
       conversation.draft = draft;
@@ -217,4 +243,29 @@ export class Execution {
     this.activeTurns.delete(conversation.id);
     this.refresh();
   }
+}
+
+function describeFailure(error: unknown, provider: string) {
+  let message = error instanceof Error ? error.message : String(error);
+  if (message.startsWith('{')) {
+    try {
+      message = JSON.parse(message)?.error?.message ?? message;
+    } catch {
+      // Keep plain CLI output when it is not JSON.
+    }
+  }
+
+  if (/model.not.found|model is not supported|unknown model|invalid model/i.test(message)) {
+    return message + ' Choose a supported model in the composer and retry.';
+  }
+  if (/ENOENT|not found in PATH/i.test(message)) {
+    return (
+      'Check monoflow.' + provider + 'Executable and install the ' + provider + ' CLI. ' + message
+    );
+  }
+  if (/unauthorized|authentication|login required|not logged in|401/i.test(message)) {
+    const loginCommand = provider === 'codex' ? 'codex login' : 'claude auth login';
+    return message + ' Sign in with ' + loginCommand + ' and retry.';
+  }
+  return message;
 }

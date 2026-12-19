@@ -38,6 +38,7 @@ export function Composer({
     conversation?.settings ?? { model: '', permission: 'default' },
   );
   const [query, setQuery] = useState<string>();
+  const [models, setModels] = useState<string[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
   const isActive = conversation?.status === 'waiting' || conversation?.status === 'running';
   function updateDraft(nextDraft: Draft, nextSettings = settings) {
@@ -58,9 +59,11 @@ export function Composer({
   }, [conversation?.status]);
   useEffect(() => {
     function receive(event: MessageEvent) {
+      if (!['attached', 'files', 'models'].includes(event.data?.type)) return;
       const parsed = ExtensionMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const message = parsed.data;
+      if (message.type === 'models' && message.provider === provider) setModels(message.models);
       if (message.type === 'attached' && message.root === root)
         updateDraft({ ...draft, attachments: [...draft.attachments, message.attachment] });
       if (message.type === 'files' && message.root === root && message.query === query)
@@ -95,6 +98,7 @@ export function Composer({
           <select
             value={provider}
             onChange={(event) => {
+              setModels([]);
               setProvider(event.currentTarget.value as Provider);
               setSettings({ model: '', permission: 'default' });
             }}
@@ -109,12 +113,21 @@ export function Composer({
           Model
           <input
             disabled={isActive}
+            list="available-models"
+            onFocus={() => {
+              if (!models.length) post({ type: 'models', root, provider });
+            }}
             value={settings.model}
             placeholder="Default"
             onInput={(event) =>
               updateDraft(draft, { ...settings, model: event.currentTarget.value })
             }
           />
+          <datalist id="available-models">
+            {models.map((model) => (
+              <option value={model} />
+            ))}
+          </datalist>
         </label>
         <label>
           Permissions
