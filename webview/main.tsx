@@ -151,15 +151,15 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
         )}
         {conversation.status === 'running' && <p role="status">Working…</p>}
       </div>
-      {conversation.approvals.map((a) => (
-        <section key={a.id} class="alert">
-          <strong>{a.title}</strong>
-          <pre>{a.detail}</pre>
+      {conversation.approvals.map((approval) => (
+        <section key={approval.id} class="alert">
+          <strong>{approval.title}</strong>
+          <pre>{approval.detail}</pre>
           <div class="actions">
             {[false, true].map((allow) => (
               <button
                 class={allow ? 'primary' : ''}
-                onClick={() => post({ type: 'answer', ...target, approvalId: a.id, allow })}
+                onClick={() => post({ type: 'answer', ...target, approvalId: approval.id, allow })}
               >
                 {allow ? 'Allow once' : 'Deny'}
               </button>
