@@ -23,6 +23,15 @@ function createAppServer() {
       const threadId = params.threadId;
       send({ id, result: { turn: { id: 't' } } });
       send({ method: 'item/agentMessage/delta', params: { threadId, delta: threadId } });
+      send({ method: 'unknown/event', params: { threadId } });
+      send({
+        method: 'item/started',
+        params: { threadId, item: { type: 'fileChange', changes: [{ path: 'changed.txt' }] } },
+      });
+      send({
+        method: 'item/completed',
+        params: { threadId, item: { type: 'agentMessage', text: threadId } },
+      });
       return send({
         id: threadId,
         method: 'item/commandExecution/requestApproval',
@@ -73,10 +82,16 @@ it('routes concurrent deltas and approval responses by resumed thread', async ()
     const results = await Promise.all([runConversation('a'), runConversation('b')]);
 
     expect(launchServer).toHaveBeenCalledTimes(1);
-    expect(results.map((events) => events.at(-1))).toEqual([
-      { type: 'delta', text: 'a' },
-      { type: 'delta', text: 'b' },
+    expect(results.map((events) => events.filter((event) => event.type === 'delta'))).toEqual([
+      [{ type: 'delta', text: 'a' }],
+      [{ type: 'delta', text: 'b' }],
     ]);
+    expect(results[0]).toContainEqual({
+      type: 'tool',
+      title: 'Started fileChange',
+      text: JSON.stringify({ type: 'fileChange', changes: [{ path: 'changed.txt' }] }, null, 2),
+      files: ['changed.txt'],
+    });
   } finally {
     codexAgent.dispose();
   }

@@ -10,10 +10,16 @@ export interface Run {
   approve: (title: string, detail: string) => Promise<boolean>;
 }
 
+export const AgentEventType = {
+  Session: 'session',
+  Delta: 'delta',
+  Tool: 'tool',
+} as const;
+
 export type AgentEvent =
-  | { type: 'session'; id: string }
-  | { type: 'delta'; text: string }
-  | { type: 'tool'; title: string; text: string; files?: string[] };
+  | { type: typeof AgentEventType.Session; id: string }
+  | { type: typeof AgentEventType.Delta; text: string }
+  | { type: typeof AgentEventType.Tool; title: string; text: string; files?: string[] };
 
 export interface Agent {
   run(request: Run): AsyncIterable<AgentEvent>;

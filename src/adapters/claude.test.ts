@@ -95,6 +95,49 @@ describe('Claude adapter', () => {
     expect(runRequest.approve).toHaveBeenCalledOnce();
   });
 
+  it('streams text deltas and reports tool calls and tool results', async () => {
+    createStream([
+      {
+        type: 'stream_event',
+        event: {
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: 'partial' },
+        },
+      },
+      {
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 'tool-1', name: 'Read', input: { file_path: 'a.ts' } }],
+        },
+      },
+      {
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: 'contents' }] },
+      },
+      done,
+    ]);
+
+    const events = await collect(new Claude('claude').run(request()));
+
+    expect(events).toEqual([
+      { type: 'delta', text: 'partial' },
+      { type: 'tool', title: 'Read', text: '{"file_path":"a.ts"}', files: ['a.ts'] },
+      { type: 'tool', title: 'Tool result', text: '"contents"' },
+    ]);
+  });
+
+  it('ignores unsupported messages and uses the final result when no delta arrived', async () => {
+    createStream([
+      { type: 'unknown_event' },
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'ignored by adapter' }] } },
+      done,
+    ]);
+
+    const events = await collect(new Claude('claude').run(request()));
+
+    expect(events).toEqual([{ type: 'delta', text: 'ok' }]);
+  });
+
   it('interrupts the active stream when aborted', async () => {
     const queryStream = createStream();
     const controller = new AbortController();
