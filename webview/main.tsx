@@ -4,6 +4,7 @@ import { ExtensionMessageSchema, type WebviewMessage } from '../src/shared/proto
 import './style.css';
 
 declare function acquireVsCodeApi(): { postMessage(message: WebviewMessage): void };
+
 const host = acquireVsCodeApi();
 
 function App() {

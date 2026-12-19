@@ -5,3 +5,4 @@
 !dist/webview.js
 !dist/webview.css
 !media/monoflow.svg
+!dist/catalog.worker.js

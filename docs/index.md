@@ -18,5 +18,6 @@ sources: []
 
 - [Task management](features/task_management.md)
 - [Task store](components/task_store.md)
+- [Session catalog](components/session_catalog.md)
 
 Open `docs/` as an Obsidian vault. Validate note structure and token limits with `npm ci` followed by `npm run knowledge`; see the [Obsidian knowledge skill](../.agents/skills/code-knowledge/SKILL.md) for authoring conventions.
