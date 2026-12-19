@@ -47,22 +47,38 @@ export async function activate(context: vscode.ExtensionContext) {
       for (const [key, view] of views) if (view.panel.visible) snapshot(key, view);
     }, 60);
   }
+  const drafts = new Map<string, NodeJS.Timeout>();
+  function queueDraft(task: Task) {
+    clearTimeout(drafts.get(task.id));
+    drafts.set(
+      task.id,
+      setTimeout(() => {
+        void save(task).catch((error) =>
+          vscode.window.showErrorMessage('Draft could not be saved. ' + String(error)),
+        );
+      }, 180),
+    );
+  }
   const save = (task: Task) => {
+    clearTimeout(drafts.get(task.id));
+    drafts.delete(task.id);
     task.updated = Date.now();
     return db.save(task);
   };
-  const execution = new Execution(
-    {
-      claude: new Claude(config.get('claudeExecutable', 'claude')),
-      codex: new Codex(config.get('codexExecutable', 'codex')),
-    },
-    save,
-    refresh,
-  );
+  const agents = {
+    claude: new Claude(config.get('claudeExecutable', 'claude')),
+    codex: new Codex(config.get('codexExecutable', 'codex')),
+  };
+  const execution = new Execution(agents, save, refresh);
   close = async () => {
     clearTimeout(timer);
-    execution.dispose();
-    await db.close();
+    await execution.dispose();
+    clearTimeout(timer);
+    try {
+      await Promise.all([...drafts.keys()].map((id) => save(tasks.get(id)!)));
+    } finally {
+      await db.close();
+    }
   };
   function snapshot(key: string, view: View) {
     const available = roots();
@@ -71,7 +87,14 @@ export async function activate(context: vscode.ExtensionContext) {
       .sort((a, b) => b.updated - a.updated);
     const payload: ExtensionMessage = {
       type: 'snapshot',
-      tasks: list,
+      tasks: list.map((task) => ({
+        ...task,
+        conversations: task.conversations.map((c) =>
+          key && (view.id ?? task.conversations[0].id) === c.id
+            ? c
+            : { ...c, entries: [], approvals: [], draft: { text: '', attachments: [] } },
+        ),
+      })),
       roots: available,
       taskId: key || undefined,
       id: view.id,
@@ -90,6 +113,11 @@ export async function activate(context: vscode.ExtensionContext) {
     reply: (m: ExtensionMessage) => void,
   ) {
     switch (m.type) {
+      case 'models': {
+        if (!roots().includes(m.root)) throw Error('Choose an open folder.');
+        const models = await agents[m.provider].models(m.root);
+        return reply({ type: 'models', provider: m.provider, models });
+      }
       case 'files':
       case 'file':
       case 'attach':
@@ -120,7 +148,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (active && m.type === 'send') throw Error('Wait for this turn or stop it first.');
     c.draft = m.draft;
     if (!active) c.settings = m.settings;
-    if (m.type === 'save') return save(task);
+    if (m.type === 'save') return queueDraft(task);
     return execution.start(task, c);
   }
   function open(task?: Task, id?: string, root?: string) {

@@ -49,6 +49,49 @@ exports.run = async () => {
     api.panel.dispose();
     assert.equal(api.panel, undefined);
   }
+  await measure('Restore conversation from packaged worker', async () => {
+    const { Worker } = require('node:worker_threads');
+    const { once } = require('node:events');
+    const path = require('node:path').join(extension.extensionPath, 'dist', 'catalog.worker.js');
+    const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
+    const value = {
+      id: 'task',
+      title: 'Restore',
+      references: ['RFC-7'],
+      root,
+      updated: 1,
+      conversations: [
+        {
+          id: 'conversation',
+          title: 'Prompt',
+          provider: 'codex',
+          sessionId: 'native',
+          settings: { model: '', permission: 'default' },
+          draft: { text: 'draft', attachments: [] },
+          entries: [{ turn: '1', text: 'result', kind: 'assistant' }],
+          approvals: [],
+          status: 'idle',
+        },
+      ],
+    };
+    async function roundTrip(payload) {
+      const worker = new Worker(path, { workerData: process.env.MONOFLOW_TEST_DB });
+      try {
+        const result = once(worker, 'message');
+        worker.postMessage({ id: 1, value: payload });
+        const [answer] = await result;
+        assert.equal(answer.error, undefined);
+        const exit = once(worker, 'exit');
+        worker.postMessage({ id: 2, value: null });
+        assert.deepEqual(await exit, [0]);
+        return answer.data;
+      } finally {
+        await worker.terminate();
+      }
+    }
+    await roundTrip(value);
+    assert.deepEqual(await roundTrip([root]), [value]);
+  });
   checkStorage();
   console.log('SQLite read/write passed');
 };

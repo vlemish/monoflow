@@ -28,11 +28,23 @@ export class Execution {
     if (!answer) throw Error('This approval has expired.');
     answer(allow);
   }
-  dispose() {
+  private turns = new Set<Promise<void>>();
+  private closed = false;
+  async dispose() {
+    this.closed = true;
     for (const id of this.active.keys()) this.stop(id);
     for (const agent of Object.values(this.agents)) agent.dispose();
+    await Promise.allSettled(this.turns);
   }
-  async start(task: Task, c: Conversation) {
+  start(task: Task, c: Conversation) {
+    if (this.closed) return Promise.reject(Error('Execution host is closing'));
+    const turn = this.execute(task, c);
+    this.turns.add(turn);
+    const remove = () => this.turns.delete(turn);
+    void turn.then(remove, remove);
+    return turn;
+  }
+  private async execute(task: Task, c: Conversation) {
     if (this.active.has(c.id)) throw Error('This conversation is already running.');
     const draft = c.draft;
     if (!draft.text.trim()) throw Error('Enter a message.');
@@ -64,6 +76,7 @@ export class Execution {
     try {
       await this.save(task);
       signal.throwIfAborted();
+      let checkpoint = Date.now();
       const context = [
         ...task.references.map((ref) => 'Task reference: ' + ref),
         ...draft.attachments.map(
@@ -95,13 +108,17 @@ export class Execution {
           if (last?.kind === 'assistant' && last.turn === turn) last.text += event.text;
           else add({ kind: 'assistant', text: event.text });
         }
+        if (Date.now() - checkpoint >= 1500) {
+          await this.save(task);
+          checkpoint = Date.now();
+        }
         this.refresh();
       }
       c.status = 'idle';
     } catch (error) {
       if (!signal.aborted) {
         c.status = 'failed';
-        add({ kind: 'error', text: String(error) });
+        add({ kind: 'error', text: describeFailure(error, c.provider) });
         if (!c.draft.text && !c.draft.attachments.length) c.draft = draft;
       }
     } finally {
@@ -113,4 +130,29 @@ export class Execution {
       await this.save(task);
     }
   }
+}
+
+function describeFailure(error: unknown, provider: string) {
+  let text = error instanceof Error ? error.message : String(error);
+  if (text.startsWith('{')) {
+    try {
+      text = JSON.parse(text)?.error?.message ?? text;
+    } catch {
+      /* Plain CLI output. */
+    }
+  }
+  if (/model.not.found|model is not supported|unknown model|invalid model/i.test(text))
+    return text + ' Choose a supported model in the composer and retry.';
+  if (/ENOENT|not found in PATH/i.test(text))
+    return (
+      'Check monoflow.' + provider + 'Executable and install the ' + provider + ' CLI. ' + text
+    );
+  if (/unauthorized|authentication|login required|not logged in|401/i.test(text))
+    return (
+      text +
+      ' Sign in with ' +
+      (provider === 'codex' ? 'codex login' : 'claude auth login') +
+      ' and retry.'
+    );
+  return text;
 }

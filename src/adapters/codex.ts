@@ -4,6 +4,8 @@ import { EventEmitter, on } from 'node:events';
 import type { Agent, AgentEvent, Run } from '../ports/agent.js';
 
 interface Result {
+  data?: { id: string }[];
+  nextCursor?: string;
   thread?: { id: string };
   turn?: { id: string };
   account?: { type: string };
@@ -16,7 +18,7 @@ interface Notification {
     turnId?: string;
     delta?: string;
     item?: { type: string; command?: string; text?: string; changes?: { path: string }[] };
-    turn?: { status: string; error?: { message: string } };
+    turn?: { id?: string; status: string; error?: { message: string } };
   };
 }
 type Listener = { request: Run; events: EventEmitter };
@@ -131,6 +133,17 @@ export class Codex implements Agent {
       )
       .then(answer, () => answer(false));
   }
+  async models() {
+    await (this.ready ??= this.connect());
+    const names: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.rpc('model/list', { cursor });
+      for (const model of page.data ?? []) names.push(model.id);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return names;
+  }
   async *run(request: Run): AsyncIterable<AgentEvent> {
     await (this.ready ??= this.connect());
     request.signal.throwIfAborted();
@@ -165,6 +178,16 @@ export class Codex implements Agent {
     try {
       const { turn } = await this.rpc('turn/start', {
         threadId,
+        ...(model ? { model } : {}),
+        ...(permission === 'default'
+          ? {}
+          : {
+              approvalPolicy: permission === 'read-only' ? 'never' : 'on-request',
+              sandboxPolicy:
+                permission === 'read-only'
+                  ? { type: 'readOnly' }
+                  : { type: 'workspaceWrite', writableRoots: [request.root], networkAccess: false },
+            }),
         input: [{ type: 'text', text: request.prompt }],
       });
       if (!turn) throw Error('Codex did not start a turn');
@@ -175,6 +198,7 @@ export class Codex implements Agent {
         if (value instanceof Error) throw value;
         const { method, params } = value as Notification;
         if (params.turnId && params.turnId !== turnId) continue;
+        if (params.turn?.id && params.turn.id !== turnId) continue;
         const item = params.item;
         if (method === 'item/agentMessage/delta' && params.delta) {
           partial = true;

@@ -25,6 +25,7 @@ export function Composer({
     c?.settings ?? { model: '', permission: 'default' },
   );
   const [query, setQuery] = useState<string>();
+  const [models, setModels] = useState<string[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
   const active = c?.status === 'waiting' || c?.status === 'running';
   function update(next: Draft, options = settings) {
@@ -38,9 +39,11 @@ export function Composer({
   }, [c?.status]);
   useEffect(() => {
     function receive(event: MessageEvent) {
+      if (!['attached', 'files', 'models'].includes(event.data?.type)) return;
       const parsed = ExtensionMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const m = parsed.data;
+      if (m.type === 'models' && m.provider === provider) setModels(m.models);
       if (m.type === 'attached' && m.root === root)
         update({ ...draft, attachments: [...draft.attachments, m.attachment] });
       if (m.type === 'files' && m.root === root && m.query === query) setPaths(m.paths);
@@ -74,6 +77,7 @@ export function Composer({
           <select
             value={provider}
             onChange={(e) => {
+              setModels([]);
               setProvider(e.currentTarget.value as Provider);
               setSettings({ model: '', permission: 'default' });
             }}
@@ -88,10 +92,19 @@ export function Composer({
           Model
           <input
             disabled={active}
+            list="available-models"
+            onFocus={() => {
+              if (!models.length) post({ type: 'models', root, provider });
+            }}
             value={settings.model}
             placeholder="Default"
             onInput={(e) => update(draft, { ...settings, model: e.currentTarget.value })}
           />
+          <datalist id="available-models">
+            {models.map((model) => (
+              <option value={model} />
+            ))}
+          </datalist>
         </label>
         <label>
           Permissions
