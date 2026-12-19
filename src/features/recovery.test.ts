@@ -1,17 +1,36 @@
-import { it, expect, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { catalog } from '../adapters/catalog.js';
-import { newConversation, newTask, recover } from './tasks.js';
-import { Execution } from './execution.js';
 import type { Agent } from '../ports/agent.js';
+import { catalog } from '../adapters/catalog.js';
+import { Execution } from './execution.js';
+import { newConversation, newTask, recover } from './tasks.js';
+
+function createTask(provider: 'claude' | 'codex' = 'claude') {
+  return newTask({
+    type: 'create',
+    provider,
+    title: '',
+    references: [],
+    root: '.',
+    settings: { model: '', permission: 'default' },
+    draft: { text: 'Check', attachments: [] },
+  });
+}
+
+function createExecution(
+  agent: Agent,
+  save: (task: ReturnType<typeof createTask>) => Promise<void>,
+) {
+  return new Execution({ claude: agent, codex: agent }, save, () => {});
+}
 
 it('reopens history and separate drafts after restart and resumes only on explicit send', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'mono-recovery-'));
-  const path = join(folder, 'sessions.db');
-  let db = catalog(path);
-  const start = {
+  const databasePath = join(folder, 'sessions.db');
+  let database = catalog(databasePath);
+  const taskInput = {
     type: 'create' as const,
     provider: 'codex' as const,
     title: 'Issue',
@@ -20,117 +39,105 @@ it('reopens history and separate drafts after restart and resumes only on explic
     settings: { model: '', permission: 'default' as const },
     draft: { text: 'Start', attachments: [] },
   };
-  const calls: string[] = [];
+  const runSessionIds: string[] = [];
   const agent: Agent = {
-    async *run(r) {
-      calls.push(r.sessionId ?? 'new');
-      yield { type: 'session', id: r.sessionId ?? 'native-id' };
+    async *run(request) {
+      runSessionIds.push(request.sessionId ?? 'new');
+      yield { type: 'session', id: request.sessionId ?? 'native-id' };
       yield { type: 'delta', text: 'Done' };
     },
     dispose() {},
   };
-  const create = () =>
-    new Execution(
-      { codex: agent, claude: agent },
-      async (t) => db.save(t),
-      () => {},
-    );
+  const createRunner = () => createExecution(agent, async (task) => database.save(task));
+
   try {
-    const first = create();
-    const task = newTask(start);
-    const c = task.conversations[0];
-    await first.start(task, c);
-    c.draft = { text: 'Continue', attachments: [{ path: 'client.ts', line: 7, text: 'fragment' }] };
-    const second = newConversation({ ...start, provider: 'claude' });
-    second.status = 'waiting';
-    second.approvals = [{ id: 'expired', title: 'Permission', detail: 'edit' }];
-    task.conversations.push(second);
-    db.save(task);
-    first.dispose();
-    db.close();
-    db = catalog(path);
-    const restored = recover(db.list([folder])[0]);
-    const [a, b] = restored.conversations;
-    expect(a.entries).toEqual(c.entries);
-    expect(a.draft).toEqual(c.draft);
-    expect(b).toMatchObject({ draft: second.draft, status: 'interrupted', approvals: [] });
-    expect(calls).toEqual(['new']);
-    const next = create();
-    expect(() => next.answer(b.id, 'expired', true)).toThrow();
-    await next.start(restored, a);
-    expect(calls).toEqual(['new', 'native-id']);
-    expect(a.entries).toHaveLength(4);
-    expect(b.entries).toEqual([]);
-    next.dispose();
+    const originalRunner = createRunner();
+    const originalTask = newTask(taskInput);
+    const originalConversation = originalTask.conversations[0];
+    await originalRunner.start(originalTask, originalConversation);
+
+    originalConversation.draft = {
+      text: 'Continue',
+      attachments: [{ path: 'client.ts', line: 7, text: 'fragment' }],
+    };
+    const waitingConversation = newConversation({ ...taskInput, provider: 'claude' });
+    waitingConversation.status = 'waiting';
+    waitingConversation.approvals = [{ id: 'expired', title: 'Permission', detail: 'edit' }];
+    originalTask.conversations.push(waitingConversation);
+    database.save(originalTask);
+
+    originalRunner.dispose();
+    database.close();
+    database = catalog(databasePath);
+
+    const restoredTask = recover(database.list([folder])[0]);
+    const [restoredConversation, restoredWaitingConversation] = restoredTask.conversations;
+    expect(restoredConversation.entries).toEqual(originalConversation.entries);
+    expect(restoredConversation.draft).toEqual(originalConversation.draft);
+    expect(restoredWaitingConversation).toMatchObject({
+      draft: waitingConversation.draft,
+      status: 'interrupted',
+      approvals: [],
+    });
+    expect(runSessionIds).toEqual(['new']);
+
+    const restoredRunner = createRunner();
+    expect(() => restoredRunner.answer(restoredWaitingConversation.id, 'expired', true)).toThrow();
+    await restoredRunner.start(restoredTask, restoredConversation);
+    expect(runSessionIds).toEqual(['new', 'native-id']);
+    expect(restoredConversation.entries).toHaveLength(4);
+    expect(restoredWaitingConversation.entries).toEqual([]);
+    restoredRunner.dispose();
   } finally {
-    db.close();
+    database.close();
     rmSync(folder, { recursive: true, force: true });
   }
 });
 
 it('checkpoints partial output and denies outstanding decisions on shutdown', async () => {
-  const task = newTask({
-    type: 'create',
-    provider: 'claude',
-    title: '',
-    references: [],
-    root: '.',
-    settings: { model: '', permission: 'default' },
-    draft: { text: 'Check', attachments: [] },
-  });
-  const [c] = task.conversations;
-  let allowed = true;
+  const task = createTask();
+  const [conversation] = task.conversations;
+  let approvalGranted = true;
   const agent: Agent = {
-    async *run(r) {
+    async *run(request) {
       yield { type: 'delta', text: 'Partial' };
-      allowed = await r.approve('run', 'test');
+      approvalGranted = await request.approve('run', 'test');
     },
     dispose() {},
   };
-  const saves: string[] = [];
-  const runner = new Execution(
-    { claude: agent, codex: agent },
-    async (task) => {
-      saves.push(JSON.stringify(task));
-    },
-    () => {},
-  );
-  const run = runner.start(task, c);
-  await vi.waitFor(() => expect(c.status).toBe('waiting'));
+  const savedTasks: string[] = [];
+  const runner = createExecution(agent, async (savedTask) => {
+    savedTasks.push(JSON.stringify(savedTask));
+  });
+
+  const run = runner.start(task, conversation);
+  await vi.waitFor(() => expect(conversation.status).toBe('waiting'));
   await runner.dispose();
   await run;
-  expect(allowed).toBe(false);
-  expect(JSON.parse(saves.at(-1)!).conversations[0]).toMatchObject({
+
+  expect(approvalGranted).toBe(false);
+  const lastSavedTask = savedTasks.at(-1)!;
+  expect(JSON.parse(lastSavedTask).conversations[0]).toMatchObject({
     status: 'interrupted',
     approvals: [],
   });
-  expect(saves.at(-1)).toContain('Partial');
+  expect(lastSavedTask).toContain('Partial');
 });
 
 it('shows a next step when the account rejects the provider default', async () => {
-  const task = newTask({
-    type: 'create',
-    provider: 'codex',
-    title: '',
-    references: [],
-    root: '.',
-    settings: { model: '', permission: 'default' },
-    draft: { text: 'Check', attachments: [] },
-  });
-  const [c] = task.conversations;
+  const task = createTask('codex');
+  const [conversation] = task.conversations;
   const agent: Agent = {
     run() {
       throw Error(JSON.stringify({ error: { message: 'The selected model is not supported' } }));
     },
     dispose() {},
   };
-  const runner = new Execution(
-    { claude: agent, codex: agent },
-    async () => {},
-    () => {},
-  );
-  await runner.start(task, c);
-  expect(c.entries.at(-1)?.text).toContain('Choose a supported model');
-  expect(c.settings.model).toBe('');
-  expect(c.draft.text).toBe('Check');
+  const runner = createExecution(agent, async () => {});
+
+  await runner.start(task, conversation);
+
+  expect(conversation.entries.at(-1)?.text).toContain('Choose a supported model');
+  expect(conversation.settings.model).toBe('');
+  expect(conversation.draft.text).toBe('Check');
 });

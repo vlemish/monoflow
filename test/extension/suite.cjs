@@ -30,6 +30,27 @@ async function measure(name, action) {
   }
 }
 
+async function roundTripWorker(workerPath, payload) {
+  const { Worker } = require('node:worker_threads');
+  const { once } = require('node:events');
+  const worker = new Worker(workerPath, { workerData: process.env.MONOFLOW_TEST_DB });
+
+  try {
+    const message = once(worker, 'message');
+    worker.postMessage({ id: 1, value: payload });
+    const [response] = await message;
+    assert.equal(response.error, undefined);
+
+    const stopped = once(worker, 'exit');
+    worker.postMessage({ id: 2, value: null });
+    assert.deepEqual(await stopped, [0]);
+
+    return response.data;
+  } finally {
+    await worker.terminate();
+  }
+}
+
 exports.run = async () => {
   console.log('VS Code', vscode.version, 'Node', process.version);
   const extension = vscode.extensions.getExtension('monoflow.monoflow');
@@ -50,11 +71,13 @@ exports.run = async () => {
     assert.equal(api.panel, undefined);
   }
   await measure('Restore conversation from packaged worker', async () => {
-    const { Worker } = require('node:worker_threads');
-    const { once } = require('node:events');
-    const path = require('node:path').join(extension.extensionPath, 'dist', 'catalog.worker.js');
+    const workerPath = require('node:path').join(
+      extension.extensionPath,
+      'dist',
+      'catalog.worker.js',
+    );
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
-    const value = {
+    const task = {
       id: 'task',
       title: 'Restore',
       references: ['RFC-7'],
@@ -74,23 +97,9 @@ exports.run = async () => {
         },
       ],
     };
-    async function roundTrip(payload) {
-      const worker = new Worker(path, { workerData: process.env.MONOFLOW_TEST_DB });
-      try {
-        const result = once(worker, 'message');
-        worker.postMessage({ id: 1, value: payload });
-        const [answer] = await result;
-        assert.equal(answer.error, undefined);
-        const exit = once(worker, 'exit');
-        worker.postMessage({ id: 2, value: null });
-        assert.deepEqual(await exit, [0]);
-        return answer.data;
-      } finally {
-        await worker.terminate();
-      }
-    }
-    await roundTrip(value);
-    assert.deepEqual(await roundTrip([root]), [value]);
+
+    await roundTripWorker(workerPath, task);
+    assert.deepEqual(await roundTripWorker(workerPath, [root]), [task]);
   });
   checkStorage();
   console.log('SQLite read/write passed');
