@@ -15,9 +15,9 @@ sources:
 
 Use a native TreeView for keyboard navigation and standard VS Code styling. Use Preact with TypeScript and plain themed CSS for interactive editors. Preact provides components and hooks with a small runtime and direct esbuild support. Reconsider the framework early if compatibility or rendering costs become a problem.
 
-The panel exchanges versioned ready, acknowledge and connected messages over native postMessage. Validate both directions against shared Zod schemas. Keep the protocol independent of Preact and provider SDKs. Use the built-in panel lifecycle to release hidden UI resources. See the [sequence diagram](../architecture.md).
+The panel exchanges ready, acknowledge, connected, snapshot and conversation messages over native postMessage. Validate both directions against shared Zod schemas. Keep the protocol independent of Preact and provider SDKs. Use the built-in panel lifecycle to release hidden UI resources. See the [sequence diagram](../architecture.md).
 
-## When conversations arrive
+## Conversation editors
 
 Use one editor per task. Reveal the existing tab on reopen and allow different tasks side by side. The host owns tasks, execution, approvals and durable drafts. The panel owns immediate typing, selection and scroll position. Save drafts incrementally and restore the reading position on reopen.
 

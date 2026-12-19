@@ -12,7 +12,7 @@ sources:
 
 **Use a persistent local Codex App Server for live work.** A replacement client rejoined an active turn on the same server. A second, independent server could retrieve saved history but did not report the first server's active status. Keep the orchestrator as the user's conversation and expose subagents for inspection. The complete mediated decision round trip still needs verification.
 
-These results describe the [test harness](../../test/sdks-poc/README.md). No production extension integration has been implemented. The [App Server guide](https://developers.openai.com/codex/app-server/) describes the protocol. The linked topic notes distinguish the observed behavior from the proposed integration.
+These results describe the [test harness](../../test/sdks-poc/README.md). The [execution coordinator](../components/execution.md) integrates the adapter. The [App Server guide](https://developers.openai.com/codex/app-server/) describes the protocol. The linked topic notes distinguish the observed behavior from the proposed integration.
 
 
 [See Claude integration findings](./claude_feasibility.md)
