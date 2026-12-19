@@ -10,6 +10,7 @@ import {
 import { storage } from './adapters/storage.js';
 import { Claude } from './adapters/claude.js';
 import { Codex } from './adapters/codex.js';
+import { resolveCodexExecutable } from './adapters/codexExecutable.js';
 import { Execution } from './features/execution.js';
 import { newTask, newConversation, recover } from './features/tasks.js';
 import type { Task } from './domain/session.js';
@@ -67,9 +68,15 @@ export async function activate(context: vscode.ExtensionContext) {
     task.updated = Date.now();
     return database.save(task);
   };
+
+  const codexExecutable = await resolveCodexExecutable(
+    config.get('codexExecutable', ''),
+    vscode.extensions.getExtension('openai.chatgpt')?.extensionPath,
+  );
+
   const agents = {
     claude: new Claude(config.get('claudeExecutable', 'claude')),
-    codex: new Codex(config.get('codexExecutable', 'codex')),
+    codex: new Codex(codexExecutable),
   };
   const execution = new Execution(agents, save, refresh);
   close = async () => {

@@ -23,6 +23,8 @@ See [architecture and decisions](docs/architecture.md) for the intended project 
 
 Sign in through the provider CLI. If needed, configure `monoflow.codexExecutable` or `monoflow.claudeExecutable` and reload VS Code. Leave Model empty to use the provider default or focus the field to request model suggestions. Permission overrides apply to the selected conversation. Claude Accept edits and Codex Workspace write follow their respective provider policies.
 
+With an empty executable setting, Monoflow uses the installed Codex extension binary if available, then `codex` on PATH. Set `monoflow.codexExecutable` to `codex` to force PATH lookup.
+
 References and attachments are included in prompts. Conversation content, attached text and tool output are stored locally in the extension storage directory. Use trusted folders and review what you send. Conversations sharing a folder can edit the same files concurrently.
 
 Closing a task tab keeps its work running. After restarting VS Code, reopen the folder and select a conversation in Workspace. A message resumes its saved provider session. Interrupted turns do not restart automatically.
