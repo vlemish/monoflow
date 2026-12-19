@@ -5,11 +5,19 @@
   "version": "0.1.0",
   "publisher": "monoflow",
   "engines": {
-    "vscode": "^1.100.0"
+    "vscode": "^1.105.0",
+    "node": ">=22.19.0"
   },
-  "categories": ["Other"],
-  "extensionKind": ["workspace"],
-  "activationEvents": ["onView:monoflow.tasks"],
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onView:monoflow.tasks",
+    "onCommand:monoflow.openPanel"
+  ],
   "main": "./dist/extension.js",
   "capabilities": {
     "untrustedWorkspaces": {
@@ -43,30 +51,43 @@
       }
     },
     "viewsContainers": {
-      "activitybar": [{ "id": "monoflow", "title": "Monoflow", "icon": "media/monoflow.svg" }]
+      "activitybar": [
+        {
+          "id": "monoflow",
+          "title": "Monoflow",
+          "icon": "media/monoflow.svg"
+        }
+      ]
     },
     "views": {
-      "monoflow": [{ "id": "monoflow.tasks", "name": "Tasks" }]
+      "monoflow": [
+        {
+          "id": "monoflow.tasks",
+          "name": "Tasks"
+        }
+      ]
     },
     "commands": [
-      { "command": "monoflow.newTask", "title": "New Task", "category": "Monoflow", "icon": "$(add)" },
-      { "command": "monoflow.refresh", "title": "Refresh", "category": "Monoflow", "icon": "$(refresh)" },
-      { "command": "monoflow.openTask", "title": "Open Task", "category": "Monoflow" },
-      { "command": "monoflow.setContextRoot", "title": "Set Context Folder", "category": "Monoflow" }
-    ],
-    "menus": {
-      "view/title": [
-        { "command": "monoflow.newTask", "when": "view == monoflow.tasks", "group": "navigation@1" },
-        { "command": "monoflow.refresh", "when": "view == monoflow.tasks", "group": "navigation@2" }
-      ],
-      "commandPalette": [{ "command": "monoflow.openTask", "when": "false" }]
-    }
+      {
+        "command": "monoflow.openPanel",
+        "title": "Open Panel",
+        "category": "Monoflow"
+      }
+    ]
   },
   "scripts": {
-    "build": "tsc -p .",
-    "check": "tsc -p . --noEmit",
-    "vscode:prepublish": "npm run build",
-    "knowledge": "node scripts/validate_knowledge.mjs"
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.webview.json --noEmit",
+    "test:unit": "vitest run",
+    "test:extension": "node test/extension/run.cjs",
+    "lint": "eslint src webview scripts/build.mjs test/extension",
+    "format": "prettier --write package.json \"tsconfig*.json\" \"*.config.*\" \"src/**/*.ts\" \"webview/**/*.{tsx,css}\" \".vscode/*.json\" \"test/extension/*.cjs\" scripts/build.mjs",
+    "format:check": "prettier --check package.json \"tsconfig*.json\" \"*.config.*\" \"src/**/*.ts\" \"webview/**/*.{tsx,css}\" \".vscode/*.json\" \"test/extension/*.cjs\" scripts/build.mjs",
+    "package": "vsce package --no-dependencies --out monoflow.vsix",
+    "vscode:prepublish": "node scripts/build.mjs --production",
+    "knowledge": "node scripts/validate_knowledge.mjs",
+    "test": "npm run test:unit && npm run package && npm run test:extension"
   },
   "devDependencies": {
     "@types/node": "22.19.15",
@@ -74,6 +95,20 @@
     "js-tiktoken": "1.0.21",
     "markdown-it": "15.1.0",
     "typescript": "5.9.3",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "esbuild": "^0.25.0",
+    "preact": "^10.26.0",
+    "zod": "^4.0.0",
+    "vitest": "^3.2.0",
+    "@vscode/test-electron": "^2.5.0",
+    "@vscode/vsce": "^3.6.0",
+    "eslint": "^9.0.0",
+    "@eslint/js": "^9.0.0",
+    "typescript-eslint": "^8.0.0",
+    "prettier": "^3.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vlemish/monoflow.git"
   }
 }

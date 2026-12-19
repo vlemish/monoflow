@@ -1,9 +1,9 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "Node16",
+    "module": "Preserve",
     "rootDir": "src",
-    "outDir": "dist",
+    "noEmit": true,
     "strict": true,
     "noImplicitOverride": true,
     "noUnusedLocals": true,

@@ -1,11 +1,13 @@
 ---
 type: index
 created: 2026-12-18
-updated: 2026-12-18
-verified: 2026-12-18
+updated: 2026-12-19
+verified: 2026-12-19
 sources: []
 ---
 # Documentation index
+
+[Architecture and decisions](architecture.md) — Project structure, boundaries, lifecycle, storage and performance.
 
 ## Integrations
 
