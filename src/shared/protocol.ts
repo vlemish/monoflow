@@ -8,6 +8,7 @@ const conversationTarget = { taskId: z.string(), id: z.string() };
 const conversationInput = { provider, settings, draft };
 
 export const WebviewMessageSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('models'), provider, root: z.string() }),
   z.strictObject({ type: z.literal('ready'), version }),
   z.strictObject({ type: z.literal('connected'), version }),
   z.strictObject({
@@ -40,6 +41,7 @@ export const WebviewMessageSchema = z.discriminatedUnion('type', [
 ]);
 
 export const ExtensionMessageSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('models'), provider, models: z.array(z.string()) }),
   z.strictObject({ type: z.literal('acknowledge'), version }),
   z.strictObject({
     type: z.literal('snapshot'),

@@ -16,6 +16,7 @@ sources: []
 
 ## Product behavior
 
+- [Direct sessions](features/direct_sessions.md)
 - [Task management](features/task_management.md)
 - [Task store](components/task_store.md)
 - [Session catalog](components/session_catalog.md)

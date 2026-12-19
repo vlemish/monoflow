@@ -10,7 +10,7 @@ sources:
 ---
 # Task management
 
-The extension registers an empty Tasks tree and a Monoflow editor panel. Task commands and storage are outside the current shell. See the [architecture](../architecture.md).
+The extension uses [direct sessions](direct_sessions.md) for current tasks. The Memento implementation below is legacy. See the [architecture](../architecture.md).
 
 `monoflow.contextRoot` is an application scoped string setting. Empty means unset; absolute paths and `~/` paths are accepted by context root expansion. Relative paths are rejected. Provider executable settings default to `codex` and `claude` and are machine scoped.
 
