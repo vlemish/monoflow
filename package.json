@@ -38,9 +38,9 @@
         },
         "monoflow.codexExecutable": {
           "type": "string",
-          "default": "codex",
+          "default": "",
           "scope": "machine",
-          "description": "Installed Codex executable name or absolute path."
+          "description": "Executable name or absolute path. Leave empty to prefer the Codex extension binary, then codex on PATH. Reload VS Code after changes."
         },
         "monoflow.claudeExecutable": {
           "type": "string",
