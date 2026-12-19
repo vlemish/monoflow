@@ -5,7 +5,8 @@ import { createInterface } from 'node:readline';
 import { expect, it, vi } from 'vitest';
 import { Codex } from './codex.js';
 import type { AgentEvent } from '../ports/agent.js';
-function server() {
+
+function createAppServer() {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
   const send = (value: unknown) => stdout.write(JSON.stringify(value) + '\n');
@@ -28,17 +29,19 @@ function server() {
         params: { threadId, command: 'test' },
       });
     }
-    if (result)
+    if (result) {
+      const expectedDecision = id === 'a' ? 'accept' : 'decline';
       return send({
         method: 'turn/completed',
         params: {
           threadId: id,
           turn: {
-            status:
-              result.decision === (id === 'a' ? 'accept' : 'decline') ? 'completed' : 'failed',
+            status: result.decision === expectedDecision ? 'completed' : 'failed',
           },
         },
       });
+    }
+
     send({ id, result: {} });
   });
   return Object.assign(new EventEmitter(), {
@@ -48,12 +51,13 @@ function server() {
     kill: () => stdin.end(),
   }) as unknown as ChildProcessWithoutNullStreams;
 }
+
 it('routes concurrent deltas and approval responses by resumed thread', async () => {
-  const launch = vi.fn(server);
-  const agent = new Codex('test', launch);
-  async function run(id: string) {
+  const launchServer = vi.fn(createAppServer);
+  const codexAgent = new Codex('test', launchServer);
+  async function runConversation(id: string) {
     const events: AgentEvent[] = [];
-    for await (const e of agent.run({
+    for await (const event of codexAgent.run({
       id,
       sessionId: id,
       root: '.',
@@ -62,17 +66,18 @@ it('routes concurrent deltas and approval responses by resumed thread', async ()
       settings: { model: '', permission: 'default' },
       approve: async () => id === 'a',
     }))
-      events.push(e);
+      events.push(event);
     return events;
   }
   try {
-    const results = await Promise.all([run('a'), run('b')]);
-    expect(launch).toHaveBeenCalledTimes(1);
-    expect(results.map((r) => r.at(-1))).toEqual([
+    const results = await Promise.all([runConversation('a'), runConversation('b')]);
+
+    expect(launchServer).toHaveBeenCalledTimes(1);
+    expect(results.map((events) => events.at(-1))).toEqual([
       { type: 'delta', text: 'a' },
       { type: 'delta', text: 'b' },
     ]);
   } finally {
-    agent.dispose();
+    codexAgent.dispose();
   }
 });

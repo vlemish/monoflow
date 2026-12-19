@@ -1,158 +1,248 @@
 import { randomUUID } from 'node:crypto';
-import type { Task, Conversation, Entry } from '../domain/session.js';
-import type { Agents } from '../ports/agent.js';
+import type { Task, Conversation, Entry, Draft, Attachment } from '../domain/session.js';
+import type { Agents, AgentEvent } from '../ports/agent.js';
 
-type Active = {
+interface ActiveTurn {
+  id: string;
   controller: AbortController;
-  answers: Map<string, (allow: boolean) => void>;
+  pendingDecisions: Map<string, (allow: boolean) => void>;
   root: string;
-};
+  conversation: Conversation;
+  lastCheckpoint: number;
+}
+
+function formatAttachment(file: Attachment) {
+  const location = file.line ? ' line ' + file.line : '';
+  const content = file.text === undefined ? '' : '\n' + file.text;
+
+  return 'File: ' + file.path + location + content;
+}
+
+function buildPrompt(task: Task, draft: Draft) {
+  const references = task.references.map((reference) => 'Task reference: ' + reference);
+  const attachments = draft.attachments.map(formatAttachment);
+
+  return [draft.text, ...references, ...attachments].join('\n\n');
+}
+
+function appendEntry(turn: ActiveTurn, entry: Omit<Entry, 'turn'>) {
+  turn.conversation.entries.push({ ...entry, turn: turn.id });
+}
+
+function appendAssistantText(turn: ActiveTurn, text: string) {
+  const lastEntry = turn.conversation.entries.at(-1);
+  if (lastEntry?.kind === 'assistant' && lastEntry.turn === turn.id) {
+    lastEntry.text += text;
+    return;
+  }
+
+  appendEntry(turn, { kind: 'assistant', text });
+}
 
 export class Execution {
-  private active = new Map<string, Active>();
+  private activeTurns = new Map<string, ActiveTurn>();
+  private runningTurns = new Set<Promise<void>>();
+  private closed = false;
+
   constructor(
     private agents: Agents,
     private save: (task: Task) => Promise<void>,
     private refresh: () => void,
   ) {}
+
   busy(root: string) {
-    return [...this.active.values()].some((run) => run.root === root);
+    return [...this.activeTurns.values()].some((turn) => turn.root === root);
   }
-  stop(id: string) {
-    const run = this.active.get(id);
-    run?.controller.abort();
-    run?.answers.forEach((answer) => answer(false));
+
+  stop(conversationId: string) {
+    const turn = this.activeTurns.get(conversationId);
+    if (!turn) return;
+
+    turn.controller.abort();
+    turn.pendingDecisions.forEach((answer) => answer(false));
   }
-  answer(id: string, key: string, allow: boolean) {
-    const answer = this.active.get(id)?.answers.get(key);
-    if (!answer) throw Error('This approval has expired.');
-    answer(allow);
+
+  answer(conversationId: string, approvalId: string, allow: boolean) {
+    const resolveDecision = this.activeTurns.get(conversationId)?.pendingDecisions.get(approvalId);
+    if (!resolveDecision) throw Error('This approval has expired.');
+
+    resolveDecision(allow);
   }
-  private turns = new Set<Promise<void>>();
-  private closed = false;
+
   async dispose() {
     this.closed = true;
-    for (const id of this.active.keys()) this.stop(id);
+    for (const conversationId of this.activeTurns.keys()) this.stop(conversationId);
     for (const agent of Object.values(this.agents)) agent.dispose();
-    await Promise.allSettled(this.turns);
+    await Promise.allSettled(this.runningTurns);
   }
-  start(task: Task, c: Conversation) {
+
+  start(task: Task, conversation: Conversation) {
     if (this.closed) return Promise.reject(Error('Execution host is closing'));
-    const turn = this.execute(task, c);
-    this.turns.add(turn);
-    const remove = () => this.turns.delete(turn);
-    void turn.then(remove, remove);
-    return turn;
+
+    const turnPromise = this.execute(task, conversation);
+    this.runningTurns.add(turnPromise);
+    void turnPromise.then(
+      () => this.runningTurns.delete(turnPromise),
+      () => this.runningTurns.delete(turnPromise),
+    );
+    return turnPromise;
   }
-  private async execute(task: Task, c: Conversation) {
-    if (this.active.has(c.id)) throw Error('This conversation is already running.');
-    const draft = c.draft;
-    if (!draft.text.trim()) throw Error('Enter a message.');
-    const turn = randomUUID();
-    const run: Active = { controller: new AbortController(), answers: new Map(), root: task.root };
-    this.active.set(c.id, run);
-    const signal = run.controller.signal;
-    const add = (entry: Omit<Entry, 'turn'>) => c.entries.push({ ...entry, turn });
-    const approve = (title: string, detail: string) =>
-      new Promise<boolean>((resolve) => {
-        if (signal.aborted) return resolve(false);
-        const id = randomUUID();
-        run.answers.set(id, (allow) => {
-          run.answers.delete(id);
-          c.approvals = c.approvals.filter((a) => a.id !== id);
-          if (!c.approvals.length) c.status = 'running';
-          add({ kind: 'notice', text: (allow ? 'Allowed once: ' : 'Denied: ') + title });
-          this.refresh();
-          resolve(allow);
-        });
-        c.approvals.push({ id, title, detail });
-        c.status = 'waiting';
-        this.refresh();
-      });
-    add({ kind: 'user', text: draft.text, attachments: draft.attachments });
-    c.draft = { text: '', attachments: [] };
-    c.status = 'running';
-    this.refresh();
+
+  private async execute(task: Task, conversation: Conversation) {
+    const draft = conversation.draft;
+    const turn = this.beginTurn(task, conversation, draft);
+
     try {
       await this.save(task);
-      signal.throwIfAborted();
-      let checkpoint = Date.now();
-      const context = [
-        ...task.references.map((ref) => 'Task reference: ' + ref),
-        ...draft.attachments.map(
-          (file) =>
-            'File: ' +
-            file.path +
-            (file.line ? ' line ' + file.line : '') +
-            (file.text === undefined ? '' : '\n' + file.text),
-        ),
-      ];
-      const prompt = [draft.text, ...context].join('\n\n');
-      for await (const event of this.agents[c.provider].run({
-        id: c.id,
-        root: task.root,
-        sessionId: c.sessionId,
-        prompt,
-        settings: c.settings,
-        signal,
-        approve,
-      })) {
-        if (signal.aborted) break;
-        if (event.type === 'session') {
-          c.sessionId = event.id;
-          await this.save(task);
-        } else if (event.type === 'tool') {
-          add({ kind: 'tool', title: event.title, text: event.text, files: event.files });
-        } else {
-          const last = c.entries.at(-1);
-          if (last?.kind === 'assistant' && last.turn === turn) last.text += event.text;
-          else add({ kind: 'assistant', text: event.text });
-        }
-        if (Date.now() - checkpoint >= 1500) {
-          await this.save(task);
-          checkpoint = Date.now();
-        }
-        this.refresh();
-      }
-      c.status = 'idle';
+      await this.runProvider(task, turn, draft);
+      conversation.status = 'idle';
     } catch (error) {
-      if (!signal.aborted) {
-        c.status = 'failed';
-        add({ kind: 'error', text: describeFailure(error, c.provider) });
-        if (!c.draft.text && !c.draft.attachments.length) c.draft = draft;
-      }
+      if (!turn.controller.signal.aborted) this.recordFailure(turn, draft, error);
     } finally {
-      run.answers.forEach((answer) => answer(false));
-      if (signal.aborted) c.status = 'interrupted';
-      if (c.status === 'running') c.status = 'failed';
-      this.active.delete(c.id);
-      this.refresh();
+      this.finishTurn(turn);
       await this.save(task);
     }
+  }
+
+  private beginTurn(task: Task, conversation: Conversation, draft: Draft): ActiveTurn {
+    if (this.activeTurns.has(conversation.id)) throw Error('This conversation is already running.');
+    if (!draft.text.trim()) throw Error('Enter a message.');
+
+    const turn: ActiveTurn = {
+      id: randomUUID(),
+      controller: new AbortController(),
+      pendingDecisions: new Map(),
+      root: task.root,
+      conversation,
+      lastCheckpoint: Date.now(),
+    };
+    this.activeTurns.set(conversation.id, turn);
+
+    appendEntry(turn, { kind: 'user', text: draft.text, attachments: draft.attachments });
+    conversation.draft = { text: '', attachments: [] };
+    conversation.status = 'running';
+    this.refresh();
+
+    return turn;
+  }
+
+  private async runProvider(task: Task, turn: ActiveTurn, draft: Draft) {
+    const {
+      conversation,
+      controller: { signal },
+    } = turn;
+    signal.throwIfAborted();
+
+    const agent = this.agents[conversation.provider];
+    const events = agent.run({
+      id: conversation.id,
+      root: task.root,
+      sessionId: conversation.sessionId,
+      prompt: buildPrompt(task, draft),
+      settings: conversation.settings,
+      signal,
+      approve: (title, detail) => this.requestApproval(turn, title, detail),
+    });
+
+    for await (const event of events) {
+      if (signal.aborted) break;
+
+      await this.applyEvent(task, turn, event);
+      this.refresh();
+
+      if (Date.now() - turn.lastCheckpoint >= 1500) {
+        await this.save(task);
+        turn.lastCheckpoint = Date.now();
+      }
+    }
+  }
+
+  private async applyEvent(task: Task, turn: ActiveTurn, event: AgentEvent) {
+    switch (event.type) {
+      case 'session':
+        turn.conversation.sessionId = event.id;
+        await this.save(task);
+        return;
+      case 'tool':
+        appendEntry(turn, {
+          kind: 'tool',
+          title: event.title,
+          text: event.text,
+          files: event.files,
+        });
+        return;
+      case 'delta':
+        appendAssistantText(turn, event.text);
+    }
+  }
+
+  private requestApproval(turn: ActiveTurn, title: string, detail: string) {
+    if (turn.controller.signal.aborted) return Promise.resolve(false);
+
+    const approvalId = randomUUID();
+    const { conversation } = turn;
+
+    return new Promise<boolean>((resolve) => {
+      turn.pendingDecisions.set(approvalId, (allow) => {
+        turn.pendingDecisions.delete(approvalId);
+        conversation.approvals = conversation.approvals.filter(
+          (approval) => approval.id !== approvalId,
+        );
+        if (!conversation.approvals.length) conversation.status = 'running';
+
+        const decision = allow ? 'Allowed once: ' : 'Denied: ';
+        appendEntry(turn, { kind: 'notice', text: decision + title });
+        this.refresh();
+        resolve(allow);
+      });
+
+      conversation.approvals.push({ id: approvalId, title, detail });
+      conversation.status = 'waiting';
+      this.refresh();
+    });
+  }
+
+  private recordFailure(turn: ActiveTurn, draft: Draft, error: unknown) {
+    const { conversation } = turn;
+    conversation.status = 'failed';
+    appendEntry(turn, { kind: 'error', text: describeFailure(error, conversation.provider) });
+
+    if (!conversation.draft.text && !conversation.draft.attachments.length)
+      conversation.draft = draft;
+  }
+
+  private finishTurn(turn: ActiveTurn) {
+    const { conversation } = turn;
+    turn.pendingDecisions.forEach((answer) => answer(false));
+    if (turn.controller.signal.aborted) conversation.status = 'interrupted';
+    if (conversation.status === 'running') conversation.status = 'failed';
+
+    this.activeTurns.delete(conversation.id);
+    this.refresh();
   }
 }
 
 function describeFailure(error: unknown, provider: string) {
-  let text = error instanceof Error ? error.message : String(error);
-  if (text.startsWith('{')) {
+  let message = error instanceof Error ? error.message : String(error);
+  if (message.startsWith('{')) {
     try {
-      text = JSON.parse(text)?.error?.message ?? text;
+      message = JSON.parse(message)?.error?.message ?? message;
     } catch {
-      /* Plain CLI output. */
+      // Keep plain CLI output when it is not JSON.
     }
   }
-  if (/model.not.found|model is not supported|unknown model|invalid model/i.test(text))
-    return text + ' Choose a supported model in the composer and retry.';
-  if (/ENOENT|not found in PATH/i.test(text))
+
+  if (/model.not.found|model is not supported|unknown model|invalid model/i.test(message)) {
+    return message + ' Choose a supported model in the composer and retry.';
+  }
+  if (/ENOENT|not found in PATH/i.test(message)) {
     return (
-      'Check monoflow.' + provider + 'Executable and install the ' + provider + ' CLI. ' + text
+      'Check monoflow.' + provider + 'Executable and install the ' + provider + ' CLI. ' + message
     );
-  if (/unauthorized|authentication|login required|not logged in|401/i.test(text))
-    return (
-      text +
-      ' Sign in with ' +
-      (provider === 'codex' ? 'codex login' : 'claude auth login') +
-      ' and retry.'
-    );
-  return text;
+  }
+  if (/unauthorized|authentication|login required|not logged in|401/i.test(message)) {
+    const loginCommand = provider === 'codex' ? 'codex login' : 'claude auth login';
+    return message + ' Sign in with ' + loginCommand + ' and retry.';
+  }
+  return message;
 }

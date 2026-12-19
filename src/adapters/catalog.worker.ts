@@ -1,14 +1,27 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { catalog } from './catalog.js';
 import type { Task } from '../domain/session.js';
+
+type CatalogRequest = { id: number; value: Task | string[] | null };
+
 const store = catalog(workerData);
-parentPort!.on('message', ({ id, value }: { id: number; value: Task | string[] | null }) => {
+
+function runCatalogOperation(value: CatalogRequest['value']) {
+  if (value === null) return store.close();
+  if (Array.isArray(value)) return store.list(value);
+
+  return store.save(value);
+}
+
+function handleCatalogRequest({ id, value }: CatalogRequest) {
   try {
-    const data =
-      value === null ? store.close() : Array.isArray(value) ? store.list(value) : store.save(value);
+    const data = runCatalogOperation(value);
     parentPort!.postMessage({ id, data });
+
     if (value === null) parentPort!.close();
   } catch (error) {
     parentPort!.postMessage({ id, error: String(error) });
   }
-});
+}
+
+parentPort!.on('message', handleCatalogRequest);
