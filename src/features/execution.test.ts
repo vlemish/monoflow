@@ -2,7 +2,8 @@ import { it, expect, vi } from 'vitest';
 import { newTask, newConversation } from './tasks.js';
 import { Execution } from './execution.js';
 import type { Agent } from '../ports/agent.js';
-const start = {
+
+const taskStartOptions = {
   type: 'create' as const,
   title: 'Demo',
   provider: 'claude' as const,
@@ -11,55 +12,67 @@ const start = {
   references: ['A-1'],
   draft: { text: 'Hello', attachments: [] },
 };
+
 it('isolates approvals, interrupts and drafts for simultaneous turns', async () => {
-  const task = newTask(start);
-  const a = task.conversations[0],
-    b = newConversation(start);
-  task.conversations.push(b);
+  const task = newTask(taskStartOptions);
+  const firstConversation = task.conversations[0];
+  const secondConversation = newConversation(taskStartOptions);
+  task.conversations.push(secondConversation);
   const agent: Agent = {
-    async *run(r) {
-      expect(r.prompt).toContain('A-1');
-      yield { type: 'session', id: r.id };
-      if (await r.approve('command', 'test')) {
+    async *run(request) {
+      expect(request.prompt).toContain('A-1');
+      yield { type: 'session', id: request.id };
+      if (await request.approve('command', 'test')) {
         yield { type: 'delta', text: 'o' };
         yield { type: 'delta', text: 'k' };
       }
     },
     dispose() {},
   };
+
   const execution = new Execution(
     { claude: agent, codex: agent },
     async () => {},
     () => {},
   );
-  const first = execution.start(task, a),
-    second = execution.start(task, b);
-  await vi.waitFor(() => expect(b.status).toBe('waiting'));
+
+  const firstRun = execution.start(task, firstConversation);
+  const secondRun = execution.start(task, secondConversation);
+
+  await vi.waitFor(() => expect(secondConversation.status).toBe('waiting'));
   expect(execution.busy(task.root)).toBe(true);
-  expect(() => execution.answer(a.id, b.approvals[0].id, true)).toThrow();
-  execution.stop(a.id);
-  execution.answer(b.id, b.approvals[0].id, true);
-  await Promise.all([first, second]);
-  expect(a.status).toBe('interrupted');
-  expect(b.status).toBe('idle');
-  expect(b.entries.at(-1)?.text).toBe('ok');
+  expect(() =>
+    execution.answer(firstConversation.id, secondConversation.approvals[0].id, true),
+  ).toThrow();
+  execution.stop(firstConversation.id);
+  execution.answer(secondConversation.id, secondConversation.approvals[0].id, true);
+
+  await Promise.all([firstRun, secondRun]);
+
+  expect(firstConversation.status).toBe('interrupted');
+  expect(secondConversation.status).toBe('idle');
+  expect(secondConversation.entries.at(-1)?.text).toBe('ok');
   expect(execution.busy(task.root)).toBe(false);
 });
+
 it('keeps failed prompt for retry', async () => {
-  const task = newTask(start);
+  const task = newTask(taskStartOptions);
   const agent: Agent = {
     run() {
       throw Error('Login required');
     },
     dispose() {},
   };
+
   const execution = new Execution(
     { claude: agent, codex: agent },
     async () => {},
     () => {},
   );
-  const [c] = task.conversations;
-  await execution.start(task, c);
-  expect(c.status).toBe('failed');
-  expect(c.draft.text).toBe('Hello');
+  const [conversation] = task.conversations;
+
+  await execution.start(task, conversation);
+
+  expect(conversation.status).toBe('failed');
+  expect(conversation.draft.text).toBe('Hello');
 });
