@@ -16,3 +16,5 @@ Each task owns a repository root, title, optional free-form references and indep
 The SQLite worker stores validated task snapshots by ID and filters reads by workspace roots. A revision check rejects stale writers from another window. Recovery clears pending approvals and marks unfinished turns interrupted. A saved session ID alone cannot indicate active work.
 
 The [legacy Memento store](task_store.md) remains separate.
+
+See [conversation execution](execution.md).
