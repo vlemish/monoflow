@@ -167,11 +167,8 @@ export class Codex implements Agent {
     if (model) options.model = model;
 
     if (permission !== 'default') {
-      options.approvalPolicy = permission === 'read-only' ? 'never' : 'on-request';
-      options.sandboxPolicy =
-        permission === 'read-only'
-          ? { type: 'readOnly' }
-          : { type: 'workspaceWrite', writableRoots: [request.root], networkAccess: false };
+      options.approvalPolicy = getApprovalPolicy(permission);
+      options.sandboxPolicy = createSandboxPolicy(request.root, permission);
     }
 
     return options;
@@ -282,4 +279,14 @@ export class Codex implements Agent {
   dispose() {
     this.shutdown(Error('Codex disposed'));
   }
+}
+
+function getApprovalPolicy(permission: Run['settings']['permission']) {
+  if (permission === 'read-only') return 'never';
+  return 'on-request';
+}
+
+function createSandboxPolicy(root: string, permission: Run['settings']['permission']) {
+  if (permission === 'read-only') return { type: 'readOnly' };
+  return { type: 'workspaceWrite', writableRoots: [root], networkAccess: false };
 }

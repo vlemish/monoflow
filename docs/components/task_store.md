@@ -1,18 +1,20 @@
 ---
 type: component
 created: 2026-12-18
-updated: 2026-12-18
-verified: 2026-12-18
+updated: 2026-12-19
+verified: 2026-12-19
 sources:
-  - src/tasks.ts
+  - src/adapters/storage.ts
+  - src/adapters/catalog.ts
+  - src/adapters/catalog.worker.ts
   - package.json
 ---
 # Task store
 
-[`src/tasks.ts`](../../src/tasks.ts) implements `TaskStore` and its path expansion helper. `package.json` declares extension configuration and commands, while runtime task storage behavior is in the TypeScript source.
+The task store persists Monoflow tasks in a local SQLite catalog. `package.json` defines the extension configuration and build entry points; persistence is implemented by the catalog adapter and its worker.
 
-`TaskStore` stores tasks under `monoflow.tasks.v1` in a VS Code `Memento`. On construction it loads saved tasks and changes any persisted `In progress` status to `Disconnected`, since the prior process cannot be assumed alive.
+`storage.ts` starts `catalog.worker.js` and sends list, save, and close requests over worker messages. It tracks pending requests and rejects them if the worker fails or exits. The worker opens the database and delegates task listing and writes to `catalog.ts`.
 
-`list()` returns the in-memory readonly task array and `get(id)` finds one task. `add()` assigns a UUID, empty artifacts and `Idle` status before persisting. `updateTask()` merges permitted fields into a task; callers cannot change its `id`, `root` or `provider`. Writes are serialized through a promise chain. A failed write rejects its caller while allowing later writes to proceed.
+The catalog stores each task as a validated JSON body in a SQLite `tasks` table with its root and revision. Listing returns tasks for the supplied workspace roots. Saving uses the tracked revision to reject a conflicting write. The schema uses `PRAGMA user_version=1`; an unknown version is rejected. SQLite enables WAL mode and a five-second busy timeout.
 
-Context root expansion trims input, resolves `~` and `~/...` against the home directory, normalizes absolute paths and returns `undefined` for empty or relative values. `package.json` declares the extension activation, settings, views and commands; it does not define further task persistence behavior.
+Related: [Session catalog](session_catalog.md).
