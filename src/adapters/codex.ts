@@ -1,0 +1,286 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { EventEmitter, on } from 'node:events';
+import type { Agent, AgentEvent, Run } from '../ports/agent.js';
+import type { CodexNotification, CodexRpcResult } from './codex.protocol.js';
+import {
+  CodexApprovalDecision,
+  CodexItemType,
+  CodexMethod,
+  CodexTurnStatus,
+} from './codex.protocol.js';
+import { PermissionMode } from '../domain/session.constants.js';
+import { AgentEventType } from '../ports/agent.js';
+
+type ThreadListener = { request: Run; events: EventEmitter };
+
+type PendingRequest = { resolve: (value: CodexRpcResult) => void; reject: (error: Error) => void };
+
+function isApprovalMethod(method: string): boolean {
+  return method === CodexMethod.CommandApproval || method === CodexMethod.FileChangeApproval;
+}
+
+function isToolItem(type: string): boolean {
+  return (
+    type !== CodexItemType.UserMessage &&
+    type !== CodexItemType.AgentMessage &&
+    type !== CodexItemType.Reasoning
+  );
+}
+
+function createToolEvent(
+  method: string,
+  item: NonNullable<CodexNotification['params']['item']>,
+): AgentEvent {
+  const action = method === CodexMethod.ItemStarted ? 'Started ' : 'Finished ';
+  return {
+    type: AgentEventType.Tool,
+    title: action + (item.command || item.type),
+    text: JSON.stringify(item, null, 2),
+    files: item.changes?.map((change) => change.path),
+  };
+}
+
+export class Codex implements Agent {
+  private child?: ChildProcessWithoutNullStreams;
+  private ready?: Promise<void>;
+  private nextRequestId = 0;
+  private pendingRequests = new Map<number, PendingRequest>();
+  private activeThreads = new Map<string, ThreadListener>();
+
+  constructor(
+    private executable: string,
+    private launch = () => spawn(this.executable, ['app-server']),
+  ) {}
+
+  private write(message: unknown) {
+    this.child?.stdin.write(JSON.stringify(message) + '\n');
+  }
+
+  private rpc(method: string, params: unknown = {}): Promise<CodexRpcResult> {
+    if (!this.child) return Promise.reject(Error('Codex disconnected'));
+    const id = ++this.nextRequestId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(id);
+        reject(Error('Codex timed out: ' + method));
+      }, 60000);
+
+      this.pendingRequests.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+
+      this.write({ id, method, params });
+    });
+  }
+
+  private async connect() {
+    const child = this.launch();
+    this.child = child;
+    child.stderr.resume();
+
+    const fail = (error: Error) => {
+      if (this.child === child) this.shutdown(error);
+    };
+    child.once('error', fail);
+    child.stdin.on('error', fail);
+    child.once('exit', () =>
+      fail(Error('Codex App Server stopped. Check the executable and run codex login.')),
+    );
+
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      if (this.child !== child) return;
+
+      try {
+        const message = JSON.parse(line);
+        if (message.method) {
+          this.routeNotification(message, child);
+          return;
+        }
+        const pendingRequest = this.pendingRequests.get(message.id);
+        this.pendingRequests.delete(message.id);
+        if (message.error) pendingRequest?.reject(Error(message.error.message));
+        else pendingRequest?.resolve(message.result);
+      } catch {
+        fail(Error('Invalid Codex App Server response'));
+      }
+    });
+
+    try {
+      await this.rpc(CodexMethod.Initialize, {
+        clientInfo: { name: 'monoflow', version: '0.1.0' },
+        capabilities: {},
+      });
+
+      this.write({ method: CodexMethod.Initialized });
+
+      const { account } = await this.rpc(CodexMethod.AccountRead, { refreshToken: false });
+      if (!account) throw Error('Sign in with codex login and retry.');
+    } catch (error) {
+      fail(error as Error);
+      throw error;
+    }
+  }
+
+  private routeNotification(message: CodexNotification, child: ChildProcessWithoutNullStreams) {
+    const { method, params, id } = message;
+    const listener = this.activeThreads.get(params?.threadId);
+
+    if (id === undefined) {
+      listener?.events.emit('message', message);
+      return;
+    }
+    if (!listener || !isApprovalMethod(method)) {
+      this.write({ id, error: { code: -32601, message: 'Unsupported request' } });
+      return;
+    }
+
+    const { request } = listener;
+    const answer = (allow: boolean) => {
+      if (this.child !== child) return;
+
+      const stillActive =
+        !request.signal.aborted && this.activeThreads.get(params.threadId) === listener;
+      const decision =
+        allow && stillActive ? CodexApprovalDecision.Accept : CodexApprovalDecision.Decline;
+      this.write({ id, result: { decision } });
+    };
+
+    if (request.settings.permission === PermissionMode.ReadOnly) return answer(false);
+    void request
+      .approve(
+        method === CodexMethod.CommandApproval ? 'Run command?' : 'Allow file changes?',
+        JSON.stringify(params, null, 2),
+      )
+      .then(answer, () => answer(false));
+  }
+
+  private createThreadOptions(
+    root: string,
+    model: string,
+    permission: Run['settings']['permission'],
+  ) {
+    const options: Record<string, string> = { cwd: root };
+    if (model) options.model = model;
+
+    if (permission !== PermissionMode.Default) {
+      options.sandbox = permission;
+      options.approvalPolicy = permission === PermissionMode.ReadOnly ? 'never' : 'on-request';
+    }
+
+    return options;
+  }
+
+  private async openThread(request: Run) {
+    const { model, permission } = request.settings;
+    const options = this.createThreadOptions(request.root, model, permission);
+    const response = request.sessionId
+      ? await this.rpc(CodexMethod.ThreadResume, { ...options, threadId: request.sessionId })
+      : await this.rpc(CodexMethod.ThreadStart, options);
+
+    if (!response.thread) throw Error('Codex did not return a thread');
+    return response.thread.id;
+  }
+
+  async *run(request: Run): AsyncIterable<AgentEvent> {
+    await (this.ready ??= this.connect());
+    request.signal.throwIfAborted();
+
+    const threadId = await this.openThread(request);
+    yield { type: AgentEventType.Session, id: threadId };
+    request.signal.throwIfAborted();
+
+    const events = new EventEmitter();
+    if (this.activeThreads.has(threadId)) throw Error('Codex thread already active');
+    this.activeThreads.set(threadId, { request, events });
+
+    const stream = on(events, 'message');
+
+    let turnId: string | undefined;
+    const abort = () => {
+      if (turnId) void this.rpc(CodexMethod.TurnInterrupt, { threadId, turnId }).catch(() => {});
+      events.emit('message', Error('Interrupted'));
+    };
+    request.signal.addEventListener('abort', abort, { once: true });
+
+    try {
+      const { turn } = await this.rpc(CodexMethod.TurnStart, {
+        threadId,
+        input: [{ type: CodexItemType.Text, text: request.prompt }],
+      });
+
+      if (!turn) throw Error('Codex did not start a turn');
+      turnId = turn.id;
+      if (request.signal.aborted) abort();
+
+      yield* this.readTurnEvents(stream, turnId);
+    } finally {
+      request.signal.removeEventListener('abort', abort);
+      await stream.return?.();
+      this.activeThreads.delete(threadId);
+    }
+  }
+
+  private async *readTurnEvents(
+    stream: AsyncIterable<unknown[]>,
+    turnId: string,
+  ): AsyncIterable<AgentEvent> {
+    let receivedTextDelta = false;
+    for await (const [value] of stream) {
+      if (value instanceof Error) throw value;
+      const { method, params } = value as CodexNotification;
+      if (params.turnId && params.turnId !== turnId) continue;
+
+      const item = params.item;
+
+      switch (method) {
+        case CodexMethod.AgentMessageDelta:
+          if (params.delta) {
+            receivedTextDelta = true;
+            yield { type: AgentEventType.Delta, text: params.delta };
+          }
+          break;
+        case CodexMethod.ItemCompleted:
+          if (item?.type === CodexItemType.AgentMessage) {
+            if (!receivedTextDelta && item.text)
+              yield { type: AgentEventType.Delta, text: item.text };
+            receivedTextDelta = false;
+          } else if (item && isToolItem(item.type)) {
+            yield createToolEvent(method, item);
+          }
+          break;
+        case CodexMethod.ItemStarted:
+          if (item && isToolItem(item.type)) yield createToolEvent(method, item);
+          break;
+        case CodexMethod.TurnCompleted:
+          if (params.turn?.status !== CodexTurnStatus.Completed)
+            throw Error(params.turn?.error?.message || 'Codex turn interrupted');
+          return;
+        default:
+          break;
+      }
+    }
+  }
+
+  private shutdown(error: Error) {
+    const child = this.child;
+    this.ready = undefined;
+    this.child = undefined;
+    child?.kill();
+
+    for (const pendingRequest of this.pendingRequests.values()) pendingRequest.reject(error);
+    this.pendingRequests.clear();
+    for (const listener of this.activeThreads.values()) listener.events.emit('message', error);
+  }
+
+  dispose() {
+    this.shutdown(Error('Codex disposed'));
+  }
+}

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ConversationStatus } from '../domain/session.constants.js';
 import type { Conversation, Task } from '../domain/session.js';
 import type { WebviewMessage } from '../shared/protocol.js';
 
@@ -16,7 +17,7 @@ export function newConversation(input: ConversationInput): Conversation {
     draft: input.draft,
     entries: [],
     approvals: [],
-    status: 'idle',
+    status: ConversationStatus.Idle,
   };
 }
 
@@ -40,8 +41,11 @@ export function newTask(input: Extract<ConversationInput, { type: 'create' }>): 
 
 export function recover(task: Task) {
   for (const conversation of task.conversations) {
-    if (conversation.status === 'running' || conversation.status === 'waiting') {
-      conversation.status = 'interrupted';
+    if (
+      conversation.status === ConversationStatus.Running ||
+      conversation.status === ConversationStatus.Waiting
+    ) {
+      conversation.status = ConversationStatus.Interrupted;
       conversation.approvals = [];
     }
   }
