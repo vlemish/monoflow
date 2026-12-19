@@ -19,6 +19,7 @@ export function newConversation(input: ConversationInput): Conversation {
     status: 'idle',
   };
 }
+
 function normalizeReferences(references: string[]) {
   const trimmed = references.map((reference) => reference.trim()).filter(Boolean);
   return [...new Set(trimmed)];

@@ -3,6 +3,7 @@ import { catalog } from './catalog.js';
 import type { Task } from '../domain/session.js';
 
 type CatalogRequest = { id: number; value: Task | string[] | null };
+
 const store = catalog(workerData);
 
 function runCatalogOperation(value: CatalogRequest['value']) {

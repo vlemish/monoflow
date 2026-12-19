@@ -46,10 +46,17 @@ export const task = z.strictObject({
   updated: z.number(),
   conversations: z.array(conversation),
 });
+
 export type Task = z.infer<typeof task>;
+
 export type Conversation = z.infer<typeof conversation>;
+
 export type Entry = z.infer<typeof entry>;
+
 export type Draft = z.infer<typeof draft>;
+
 export type Settings = z.infer<typeof settings>;
+
 export type Provider = z.infer<typeof provider>;
+
 export type Attachment = z.infer<typeof attachment>;
