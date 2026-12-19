@@ -3,10 +3,45 @@ import { createInterface } from 'node:readline';
 import { EventEmitter, on } from 'node:events';
 import type { Agent, AgentEvent, Run } from '../ports/agent.js';
 import type { CodexNotification, CodexRpcResult } from './codex.protocol.js';
+import {
+  CodexApprovalDecision,
+  CodexApprovalPolicy,
+  CodexItemType,
+  CodexMethod,
+  CodexSandboxType,
+  CodexTurnStatus,
+} from './codex.protocol.js';
+import { PermissionMode } from '../domain/session.constants.js';
+import { AgentEventType } from '../ports/agent.js';
 
 type ThreadListener = { request: Run; events: EventEmitter };
 
 type PendingRequest = { resolve: (value: CodexRpcResult) => void; reject: (error: Error) => void };
+
+function isApprovalMethod(method: string): boolean {
+  return method === CodexMethod.CommandApproval || method === CodexMethod.FileChangeApproval;
+}
+
+function isToolItem(type: string): boolean {
+  return (
+    type !== CodexItemType.UserMessage &&
+    type !== CodexItemType.AgentMessage &&
+    type !== CodexItemType.Reasoning
+  );
+}
+
+function createToolEvent(
+  method: string,
+  item: NonNullable<CodexNotification['params']['item']>,
+): AgentEvent {
+  const action = method === CodexMethod.ItemStarted ? 'Started ' : 'Finished ';
+  return {
+    type: AgentEventType.Tool,
+    title: action + (item.command || item.type),
+    text: JSON.stringify(item, null, 2),
+    files: item.changes?.map((change) => change.path),
+  };
+}
 
 export class Codex implements Agent {
   private child?: ChildProcessWithoutNullStreams;
@@ -81,14 +116,14 @@ export class Codex implements Agent {
     });
 
     try {
-      await this.rpc('initialize', {
+      await this.rpc(CodexMethod.Initialize, {
         clientInfo: { name: 'monoflow', version: '0.1.0' },
         capabilities: {},
       });
 
-      this.write({ method: 'initialized' });
+      this.write({ method: CodexMethod.Initialized });
 
-      const { account } = await this.rpc('account/read', { refreshToken: false });
+      const { account } = await this.rpc(CodexMethod.AccountRead, { refreshToken: false });
       if (!account) throw Error('Sign in with codex login and retry.');
     } catch (error) {
       fail(error as Error);
@@ -104,10 +139,7 @@ export class Codex implements Agent {
       listener?.events.emit('message', message);
       return;
     }
-    if (
-      !listener ||
-      !['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)
-    ) {
+    if (!listener || !isApprovalMethod(method)) {
       this.write({ id, error: { code: -32601, message: 'Unsupported request' } });
       return;
     }
@@ -118,14 +150,15 @@ export class Codex implements Agent {
 
       const stillActive =
         !request.signal.aborted && this.activeThreads.get(params.threadId) === listener;
-      const decision = allow && stillActive ? 'accept' : 'decline';
+      const decision =
+        allow && stillActive ? CodexApprovalDecision.Accept : CodexApprovalDecision.Decline;
       this.write({ id, result: { decision } });
     };
 
-    if (request.settings.permission === 'read-only') return answer(false);
+    if (request.settings.permission === PermissionMode.ReadOnly) return answer(false);
     void request
       .approve(
-        method.includes('commandExecution') ? 'Run command?' : 'Allow file changes?',
+        method === CodexMethod.CommandApproval ? 'Run command?' : 'Allow file changes?',
         JSON.stringify(params, null, 2),
       )
       .then(answer, () => answer(false));
@@ -139,9 +172,9 @@ export class Codex implements Agent {
     const options: Record<string, string> = { cwd: root };
     if (model) options.model = model;
 
-    if (permission !== 'default') {
+    if (permission !== PermissionMode.Default) {
       options.sandbox = permission;
-      options.approvalPolicy = permission === 'read-only' ? 'never' : 'on-request';
+      options.approvalPolicy = getApprovalPolicy(permission);
     }
 
     return options;
@@ -153,7 +186,7 @@ export class Codex implements Agent {
     let cursor: string | undefined;
 
     do {
-      const page = await this.rpc('model/list', { cursor });
+      const page = await this.rpc(CodexMethod.ModelList, { cursor });
       for (const model of page.data ?? []) modelNames.push(model.id);
       cursor = page.nextCursor;
     } while (cursor);
@@ -166,7 +199,7 @@ export class Codex implements Agent {
     const options: Record<string, unknown> = {};
     if (model) options.model = model;
 
-    if (permission !== 'default') {
+    if (permission !== PermissionMode.Default) {
       options.approvalPolicy = getApprovalPolicy(permission);
       options.sandboxPolicy = createSandboxPolicy(request.root, permission);
     }
@@ -178,8 +211,8 @@ export class Codex implements Agent {
     const { model, permission } = request.settings;
     const options = this.createThreadOptions(request.root, model, permission);
     const response = request.sessionId
-      ? await this.rpc('thread/resume', { ...options, threadId: request.sessionId })
-      : await this.rpc('thread/start', options);
+      ? await this.rpc(CodexMethod.ThreadResume, { ...options, threadId: request.sessionId })
+      : await this.rpc(CodexMethod.ThreadStart, options);
 
     if (!response.thread) throw Error('Codex did not return a thread');
     return response.thread.id;
@@ -190,7 +223,7 @@ export class Codex implements Agent {
     request.signal.throwIfAborted();
 
     const threadId = await this.openThread(request);
-    yield { type: 'session', id: threadId };
+    yield { type: AgentEventType.Session, id: threadId };
     request.signal.throwIfAborted();
 
     const events = new EventEmitter();
@@ -201,17 +234,17 @@ export class Codex implements Agent {
 
     let turnId: string | undefined;
     const abort = () => {
-      if (turnId) void this.rpc('turn/interrupt', { threadId, turnId }).catch(() => {});
+      if (turnId) void this.rpc(CodexMethod.TurnInterrupt, { threadId, turnId }).catch(() => {});
       events.emit('message', Error('Interrupted'));
     };
     request.signal.addEventListener('abort', abort, { once: true });
 
     try {
       const turnOptions = this.createTurnOptions(request);
-      const { turn } = await this.rpc('turn/start', {
+      const { turn } = await this.rpc(CodexMethod.TurnStart, {
         threadId,
         ...turnOptions,
-        input: [{ type: 'text', text: request.prompt }],
+        input: [{ type: CodexItemType.Text, text: request.prompt }],
       });
 
       if (!turn) throw Error('Codex did not start a turn');
@@ -239,28 +272,31 @@ export class Codex implements Agent {
 
       const item = params.item;
 
-      if (method === 'item/agentMessage/delta' && params.delta) {
-        receivedTextDelta = true;
-        yield { type: 'delta', text: params.delta };
-      } else if (method === 'item/completed' && item?.type === 'agentMessage') {
-        if (!receivedTextDelta && item.text) yield { type: 'delta', text: item.text };
-        receivedTextDelta = false;
-      } else if (
-        item &&
-        ['item/started', 'item/completed'].includes(method) &&
-        !['userMessage', 'agentMessage', 'reasoning'].includes(item.type)
-      ) {
-        yield {
-          type: 'tool',
-          title:
-            (method === 'item/started' ? 'Started ' : 'Finished ') + (item.command || item.type),
-          text: JSON.stringify(item, null, 2),
-          files: item.changes?.map((change) => change.path),
-        };
-      } else if (method === 'turn/completed') {
-        if (params.turn?.status !== 'completed')
-          throw Error(params.turn?.error?.message || 'Codex turn interrupted');
-        return;
+      switch (method) {
+        case CodexMethod.AgentMessageDelta:
+          if (params.delta) {
+            receivedTextDelta = true;
+            yield { type: AgentEventType.Delta, text: params.delta };
+          }
+          break;
+        case CodexMethod.ItemCompleted:
+          if (item?.type === CodexItemType.AgentMessage) {
+            if (!receivedTextDelta && item.text)
+              yield { type: AgentEventType.Delta, text: item.text };
+            receivedTextDelta = false;
+          } else if (item && isToolItem(item.type)) {
+            yield createToolEvent(method, item);
+          }
+          break;
+        case CodexMethod.ItemStarted:
+          if (item && isToolItem(item.type)) yield createToolEvent(method, item);
+          break;
+        case CodexMethod.TurnCompleted:
+          if (params.turn?.status !== CodexTurnStatus.Completed)
+            throw Error(params.turn?.error?.message || 'Codex turn interrupted');
+          return;
+        default:
+          break;
       }
     }
   }
@@ -282,11 +318,11 @@ export class Codex implements Agent {
 }
 
 function getApprovalPolicy(permission: Run['settings']['permission']) {
-  if (permission === 'read-only') return 'never';
-  return 'on-request';
+  if (permission === PermissionMode.ReadOnly) return CodexApprovalPolicy.Never;
+  return CodexApprovalPolicy.OnRequest;
 }
 
 function createSandboxPolicy(root: string, permission: Run['settings']['permission']) {
-  if (permission === 'read-only') return { type: 'readOnly' };
-  return { type: 'workspaceWrite', writableRoots: [root], networkAccess: false };
+  if (permission === PermissionMode.ReadOnly) return { type: CodexSandboxType.ReadOnly };
+  return { type: CodexSandboxType.WorkspaceWrite, writableRoots: [root], networkAccess: false };
 }

@@ -1,5 +1,21 @@
 import { query, type Options, type Query, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { PermissionMode } from '../domain/session.constants.js';
 import type { Agent, AgentEvent, Run } from '../ports/agent.js';
+import { AgentEventType } from '../ports/agent.js';
+import {
+  ClaudeContentBlockType,
+  ClaudeDeltaType,
+  ClaudeMessageSubtype,
+  ClaudeMessageType,
+  ClaudeStreamEventType,
+} from './claude.protocol.js';
+
+interface FinalResult {
+  type: 'result';
+  text: string;
+}
+
+type ClaudeRunEvent = AgentEvent | FinalResult;
 
 export class Claude implements Agent {
   private readonly activeStreams = new Set<Query>();
@@ -66,13 +82,13 @@ export class Claude implements Agent {
         if (request.signal.aborted) break;
 
         for (const event of this.eventsForMessage(message)) {
-          if (event.type === 'delta') streamedText = true;
+          if (event.type === AgentEventType.Delta) streamedText = true;
           if (event.type === 'result') finalText = event.text;
           else yield event;
         }
       }
 
-      if (finalText && !streamedText) yield { type: 'delta', text: finalText };
+      if (finalText && !streamedText) yield { type: AgentEventType.Delta, text: finalText };
     } finally {
       request.signal.removeEventListener('abort', abortStream);
       this.activeStreams.delete(stream);
@@ -81,17 +97,20 @@ export class Claude implements Agent {
   }
 
   private createOptions(request: Run): Options {
-    const readOnly = request.settings.permission === 'read-only';
+    const readOnly = request.settings.permission === PermissionMode.ReadOnly;
+    const useProviderDefaultPermissions = request.settings.permission === PermissionMode.Default;
     let permissionMode: Options['permissionMode'];
     if (readOnly) permissionMode = 'plan';
-    else if (request.settings.permission === 'workspace-write') permissionMode = 'acceptEdits';
+    else if (request.settings.permission === PermissionMode.WorkspaceWrite)
+      permissionMode = 'acceptEdits';
 
     return {
       cwd: request.root,
       pathToClaudeCodeExecutable: this.executable,
       settingSources: ['user', 'project', 'local'],
-      ...(readOnly ? { strictMcpConfig: true, tools: ['Read', 'Glob', 'Grep'] } : {}),
-      ...(permissionMode ? { permissionMode } : {}),
+      strictMcpConfig: true,
+      ...(readOnly ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
+      ...(!useProviderDefaultPermissions && permissionMode ? { permissionMode } : {}),
       ...(request.settings.model ? { model: request.settings.model } : {}),
       includePartialMessages: true,
       canUseTool: (toolName, input) => this.approveTool(request, readOnly, toolName, input),
@@ -117,43 +136,108 @@ export class Claude implements Agent {
       : { behavior: 'deny' as const, message: 'Approval denied' };
   }
 
-  private *eventsForMessage(
-    message: SDKMessage,
-  ): Generator<AgentEvent | { type: 'result'; text: string }> {
-    if (message.type === 'system' && message.subtype === 'init') {
-      yield { type: 'session', id: message.session_id };
-    } else if (message.type === 'stream_event') {
-      const event = message.event;
-      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-        yield { type: 'delta', text: event.delta.text };
-      }
-    } else if (message.type === 'assistant') {
-      for (const block of message.message.content) {
-        if (block.type !== 'tool_use') continue;
-
-        const input = block.input as Record<string, unknown>;
-        const files = typeof input.file_path === 'string' ? [input.file_path] : undefined;
-        yield {
-          type: 'tool',
-          title: block.name,
-          text: JSON.stringify(block.input),
-          ...(files ? { files } : {}),
-        };
-      }
-    } else if (message.type === 'user' && Array.isArray(message.message.content)) {
-      for (const block of message.message.content) {
-        if (block.type === 'tool_result') {
-          yield { type: 'tool', title: 'Tool result', text: JSON.stringify(block.content) };
-        }
-      }
-    } else if (message.type === 'result') {
-      if (message.subtype !== 'success' || message.is_error) {
-        throw new Error(
-          'Claude Code run failed. Check CLI authentication with claude auth status.',
-        );
-      }
-      yield { type: 'result', text: message.result };
+  private *eventsForMessage(message: SDKMessage): Generator<ClaudeRunEvent> {
+    switch (message.type) {
+      case ClaudeMessageType.System:
+        yield* this.eventsForSystemMessage(message);
+        return;
+      case ClaudeMessageType.StreamEvent:
+        yield* this.eventsForStreamMessage(message);
+        return;
+      case ClaudeMessageType.Assistant:
+        yield* this.eventsForAssistantMessage(message);
+        return;
+      case ClaudeMessageType.User:
+        yield* this.eventsForUserMessage(message);
+        return;
+      case ClaudeMessageType.Result:
+        yield this.eventForResultMessage(message);
+        return;
+      default:
+        return;
     }
+  }
+
+  private *eventsForSystemMessage(
+    message: Extract<SDKMessage, { type: typeof ClaudeMessageType.System }>,
+  ): Generator<AgentEvent> {
+    if (message.subtype !== ClaudeMessageSubtype.Init) return;
+
+    yield { type: AgentEventType.Session, id: message.session_id };
+  }
+
+  private *eventsForStreamMessage(
+    message: Extract<SDKMessage, { type: typeof ClaudeMessageType.StreamEvent }>,
+  ): Generator<AgentEvent> {
+    const event = message.event;
+    if (event.type !== ClaudeStreamEventType.ContentBlockDelta) return;
+    if (event.delta.type !== ClaudeDeltaType.Text) return;
+
+    yield { type: AgentEventType.Delta, text: event.delta.text };
+  }
+
+  private *eventsForAssistantMessage(
+    message: Extract<SDKMessage, { type: typeof ClaudeMessageType.Assistant }>,
+  ): Generator<AgentEvent> {
+    for (const block of message.message.content) {
+      switch (block.type) {
+        case ClaudeContentBlockType.ToolUse:
+          yield this.eventForToolUse(block);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  private eventForToolUse(
+    block: Extract<
+      Extract<
+        SDKMessage,
+        { type: typeof ClaudeMessageType.Assistant }
+      >['message']['content'][number],
+      { type: typeof ClaudeContentBlockType.ToolUse }
+    >,
+  ): AgentEvent {
+    const input = block.input as Record<string, unknown>;
+    const files = typeof input.file_path === 'string' ? [input.file_path] : undefined;
+
+    return {
+      type: AgentEventType.Tool,
+      title: block.name,
+      text: JSON.stringify(block.input),
+      ...(files ? { files } : {}),
+    };
+  }
+
+  private *eventsForUserMessage(
+    message: Extract<SDKMessage, { type: typeof ClaudeMessageType.User }>,
+  ): Generator<AgentEvent> {
+    if (!Array.isArray(message.message.content)) return;
+
+    for (const block of message.message.content) {
+      switch (block.type) {
+        case ClaudeContentBlockType.ToolResult:
+          yield {
+            type: AgentEventType.Tool,
+            title: 'Tool result',
+            text: JSON.stringify(block.content),
+          };
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  private eventForResultMessage(
+    message: Extract<SDKMessage, { type: typeof ClaudeMessageType.Result }>,
+  ): FinalResult {
+    if (message.subtype !== ClaudeMessageSubtype.Success || message.is_error) {
+      throw new Error('Claude Code run failed. Check CLI authentication with claude auth status.');
+    }
+
+    return { type: 'result', text: message.result };
   }
 
   dispose(): void {

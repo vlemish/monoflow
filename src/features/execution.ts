@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { ConversationStatus, EntryKind } from '../domain/session.constants.js';
 import type { Task, Conversation, Entry, Draft, Attachment } from '../domain/session.js';
-import type { Agents, AgentEvent } from '../ports/agent.js';
+import { AgentEventType, type Agents, type AgentEvent } from '../ports/agent.js';
 
 interface ActiveTurn {
   id: string;
@@ -31,12 +32,12 @@ function appendEntry(turn: ActiveTurn, entry: Omit<Entry, 'turn'>) {
 
 function appendAssistantText(turn: ActiveTurn, text: string) {
   const lastEntry = turn.conversation.entries.at(-1);
-  if (lastEntry?.kind === 'assistant' && lastEntry.turn === turn.id) {
+  if (lastEntry?.kind === EntryKind.Assistant && lastEntry.turn === turn.id) {
     lastEntry.text += text;
     return;
   }
 
-  appendEntry(turn, { kind: 'assistant', text });
+  appendEntry(turn, { kind: EntryKind.Assistant, text });
 }
 
 export class Execution {
@@ -95,7 +96,7 @@ export class Execution {
     try {
       await this.save(task);
       await this.runProvider(task, turn, draft);
-      conversation.status = 'idle';
+      conversation.status = ConversationStatus.Idle;
     } catch (error) {
       if (!turn.controller.signal.aborted) this.recordFailure(turn, draft, error);
     } finally {
@@ -118,9 +119,9 @@ export class Execution {
     };
     this.activeTurns.set(conversation.id, turn);
 
-    appendEntry(turn, { kind: 'user', text: draft.text, attachments: draft.attachments });
+    appendEntry(turn, { kind: EntryKind.User, text: draft.text, attachments: draft.attachments });
     conversation.draft = { text: '', attachments: [] };
-    conversation.status = 'running';
+    conversation.status = ConversationStatus.Running;
     this.refresh();
 
     return turn;
@@ -159,21 +160,39 @@ export class Execution {
 
   private async applyEvent(task: Task, turn: ActiveTurn, event: AgentEvent) {
     switch (event.type) {
-      case 'session':
-        turn.conversation.sessionId = event.id;
-        await this.save(task);
+      case AgentEventType.Session:
+        await this.applySessionEvent(task, turn, event.id);
         return;
-      case 'tool':
-        appendEntry(turn, {
-          kind: 'tool',
-          title: event.title,
-          text: event.text,
-          files: event.files,
-        });
+      case AgentEventType.Tool:
+        this.applyToolEvent(turn, event);
         return;
-      case 'delta':
+      case AgentEventType.Delta:
         appendAssistantText(turn, event.text);
+        return;
+      default:
+        this.assertUnreachable(event);
     }
+  }
+
+  private async applySessionEvent(task: Task, turn: ActiveTurn, sessionId: string): Promise<void> {
+    turn.conversation.sessionId = sessionId;
+    await this.save(task);
+  }
+
+  private applyToolEvent(
+    turn: ActiveTurn,
+    event: Extract<AgentEvent, { type: typeof AgentEventType.Tool }>,
+  ): void {
+    appendEntry(turn, {
+      kind: EntryKind.Tool,
+      title: event.title,
+      text: event.text,
+      files: event.files,
+    });
+  }
+
+  private assertUnreachable(value: never): never {
+    throw new Error(`Unsupported agent event: ${JSON.stringify(value)}`);
   }
 
   private requestApproval(turn: ActiveTurn, title: string, detail: string) {
@@ -188,24 +207,27 @@ export class Execution {
         conversation.approvals = conversation.approvals.filter(
           (approval) => approval.id !== approvalId,
         );
-        if (!conversation.approvals.length) conversation.status = 'running';
+        if (!conversation.approvals.length) conversation.status = ConversationStatus.Running;
 
         const decision = allow ? 'Allowed once: ' : 'Denied: ';
-        appendEntry(turn, { kind: 'notice', text: decision + title });
+        appendEntry(turn, { kind: EntryKind.Notice, text: decision + title });
         this.refresh();
         resolve(allow);
       });
 
       conversation.approvals.push({ id: approvalId, title, detail });
-      conversation.status = 'waiting';
+      conversation.status = ConversationStatus.Waiting;
       this.refresh();
     });
   }
 
   private recordFailure(turn: ActiveTurn, draft: Draft, error: unknown) {
     const { conversation } = turn;
-    conversation.status = 'failed';
-    appendEntry(turn, { kind: 'error', text: describeFailure(error, conversation.provider) });
+    conversation.status = ConversationStatus.Failed;
+    appendEntry(turn, {
+      kind: EntryKind.Error,
+      text: describeFailure(error, conversation.provider),
+    });
 
     if (!conversation.draft.text && !conversation.draft.attachments.length)
       conversation.draft = draft;
@@ -214,8 +236,9 @@ export class Execution {
   private finishTurn(turn: ActiveTurn) {
     const { conversation } = turn;
     turn.pendingDecisions.forEach((answer) => answer(false));
-    if (turn.controller.signal.aborted) conversation.status = 'interrupted';
-    if (conversation.status === 'running') conversation.status = 'failed';
+    if (turn.controller.signal.aborted) conversation.status = ConversationStatus.Interrupted;
+    if (conversation.status === ConversationStatus.Running)
+      conversation.status = ConversationStatus.Failed;
 
     this.activeTurns.delete(conversation.id);
     this.refresh();

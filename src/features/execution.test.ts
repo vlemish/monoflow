@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import { newTask, newConversation } from './tasks.js';
 import { Execution } from './execution.js';
-import type { Agent } from '../ports/agent.js';
+import { AgentEventType, type Agent } from '../ports/agent.js';
 
 const taskStartOptions = {
   type: 'create' as const,
@@ -21,10 +21,10 @@ it('isolates approvals, interrupts and drafts for simultaneous turns', async () 
   const agent: Agent = {
     async *run(request) {
       expect(request.prompt).toContain('A-1');
-      yield { type: 'session', id: request.id };
+      yield { type: AgentEventType.Session, id: request.id };
       if (await request.approve('command', 'test')) {
-        yield { type: 'delta', text: 'o' };
-        yield { type: 'delta', text: 'k' };
+        yield { type: AgentEventType.Delta, text: 'o' };
+        yield { type: AgentEventType.Delta, text: 'k' };
       }
     },
     dispose() {},
@@ -53,6 +53,44 @@ it('isolates approvals, interrupts and drafts for simultaneous turns', async () 
   expect(secondConversation.status).toBe('idle');
   expect(secondConversation.entries.at(-1)?.text).toBe('ok');
   expect(execution.busy(task.root)).toBe(false);
+});
+
+it('coalesces adjacent deltas, separates tool output, and saves the session id', async () => {
+  const task = newTask(taskStartOptions);
+  const [conversation] = task.conversations;
+  const sessionId = 'provider-session-42';
+  const savedSessionIds: (string | undefined)[] = [];
+  const agent: Agent = {
+    async *run() {
+      yield { type: AgentEventType.Session, id: sessionId };
+      yield { type: AgentEventType.Delta, text: 'Hello ' };
+      yield { type: AgentEventType.Delta, text: 'there' };
+      yield { type: AgentEventType.Tool, title: 'Inspect files', text: 'Found 2 files' };
+      yield { type: AgentEventType.Delta, text: 'Done.' };
+    },
+    dispose() {},
+  };
+  const execution = new Execution(
+    { claude: agent, codex: agent },
+    async (savedTask) => {
+      savedSessionIds.push(savedTask.conversations[0].sessionId);
+    },
+    () => {},
+  );
+
+  await execution.start(task, conversation);
+
+  expect(conversation.sessionId).toBe(sessionId);
+  expect(savedSessionIds).toContain(sessionId);
+  expect(conversation.entries.map((entry) => [entry.kind, entry.text])).toEqual([
+    ['user', 'Hello'],
+    ['assistant', 'Hello there'],
+    ['tool', 'Found 2 files'],
+    ['assistant', 'Done.'],
+  ]);
+  expect(AgentEventType.Session).toBe('session');
+  expect(AgentEventType.Delta).toBe('delta');
+  expect(AgentEventType.Tool).toBe('tool');
 });
 
 it('keeps failed prompt for retry', async () => {
