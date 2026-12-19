@@ -281,11 +281,12 @@ function DashboardSection({ section, tasks }: { section: DashboardSectionConfig;
 
 function Dashboard({ data }: { data: Snapshot }) {
   const [creating, setCreating] = useState(false);
-  const [root, setRoot] = useState(data.root ?? data.roots[0] ?? '');
+  const [selectedRoot, setRoot] = useState(data.root ?? data.roots[0] ?? '');
+  const root = data.roots.includes(selectedRoot) ? selectedRoot : (data.roots[0] ?? '');
   const [title, setTitle] = useState('');
   const [refs, setRefs] = useState('');
   const list = data.tasks.filter((task) => !data.root || task.root === data.root);
-  if (creating)
+  if (creating && root)
     return (
       <main>
         <header>

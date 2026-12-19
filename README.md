@@ -21,6 +21,8 @@ See [architecture and decisions](docs/architecture.md) for the intended project 
 
 ## Direct sessions
 
+Open a repository or a folder containing several repositories. The sidebar and New task list discovered Git repositories and worktrees. Run `Monoflow: Refresh Repositories` after cloning or removing a repository.
+
 Sign in through the provider CLI. If needed, configure `monoflow.codexExecutable` or `monoflow.claudeExecutable` and reload VS Code. Leave Model empty to use the provider default or focus the field to request model suggestions. Permission overrides apply to the selected conversation. Claude Accept edits and Codex Workspace write follow their respective provider policies.
 
 References and attachments are included in prompts. Conversation content, attached text and tool output are stored locally in the extension storage directory. Use trusted folders and review what you send. Conversations sharing a folder can edit the same files concurrently.

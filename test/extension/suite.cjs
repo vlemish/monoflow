@@ -56,6 +56,22 @@ exports.run = async () => {
   const extension = vscode.extensions.getExtension('monoflow.monoflow');
   assert.ok(extension, 'packaged extension is installed');
   const api = await measure('Activation', () => extension.activate());
+  await measure('Discover Git repositories in a parent workspace', async () => {
+    const { mkdir, writeFile } = require('node:fs/promises');
+    const { join } = require('node:path');
+    const parent = vscode.workspace.workspaceFolders[0].uri.fsPath;
+    assert.deepEqual(api.repositories, [parent]);
+
+    const repository = join(parent, 'api');
+    const worktree = join(parent, 'web');
+    await mkdir(join(repository, '.git'), { recursive: true });
+    await mkdir(worktree);
+    await writeFile(join(worktree, '.git'), 'gitdir: ../api/.git/worktrees/web');
+
+    await vscode.commands.executeCommand('monoflow.refreshRepositories');
+    assert.deepEqual(api.repositories, [repository, worktree]);
+  });
+
   await measure('Show Tasks', async () => {
     await vscode.commands.executeCommand('workbench.view.extension.monoflow');
     while (!api.tree.visible) await new Promise((resolve) => setTimeout(resolve, 50));

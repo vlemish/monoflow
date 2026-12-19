@@ -67,7 +67,22 @@
         }
       ]
     },
+    "menus": {
+      "view/title": [
+        {
+          "command": "monoflow.refreshRepositories",
+          "when": "view == monoflow.tasks",
+          "group": "navigation"
+        }
+      ]
+    },
     "commands": [
+      {
+        "command": "monoflow.refreshRepositories",
+        "title": "Refresh Repositories",
+        "category": "Monoflow",
+        "icon": "$(refresh)"
+      },
       {
         "command": "monoflow.openPanel",
         "title": "Open Panel",

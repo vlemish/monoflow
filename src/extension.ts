@@ -7,6 +7,7 @@ import {
   type ExtensionMessage,
   type WebviewMessage,
 } from './shared/protocol.js';
+import { discoverRepositories } from './adapters/repositories.js';
 import { storage } from './adapters/storage.js';
 import { Claude } from './adapters/claude.js';
 import { Codex } from './adapters/codex.js';
@@ -29,18 +30,32 @@ export function deactivate() {
 }
 
 export async function activate(context: vscode.ExtensionContext) {
-  const roots = getWorkspaceRoots;
+  let repositories: string[] = [];
+  let taskRoots = new Set<string>();
   const views = new Map<string, View>();
-  const files = new WorkspaceContext();
+  const files = new WorkspaceContext((root) => taskRoots.has(root));
   const config = vscode.workspace.getConfiguration('monoflow');
   await mkdir(context.globalStorageUri.fsPath, { recursive: true });
   const database = storage(join(context.globalStorageUri.fsPath, 'sessions.sqlite'));
   const tasks = new Map<string, Task>();
-  async function load() {
-    const missing = roots().filter((root) => ![...tasks.values()].some((t) => t.root === root));
-    for (const task of await database.list(missing)) tasks.set(task.id, recover(task));
+
+  async function loadRepositories() {
+    const folders = getWorkspaceRoots();
+    const discovered = await discoverRepositories(folders);
+    // Keep tasks created against a parent folder before repository discovery accessible.
+    const availableRoots = new Set([...folders, ...discovered]);
+    const loadedRoots = new Set([...tasks.values()].map((task) => task.root));
+    const missingRoots = [...availableRoots].filter((root) => !loadedRoots.has(root));
+
+    const restoredTasks = await database.list(missingRoots);
+    for (const task of restoredTasks) tasks.set(task.id, recover(task));
+
+    repositories = discovered;
+    taskRoots = availableRoots;
   }
-  await load();
+
+  await loadRepositories();
+
   let timer: NodeJS.Timeout | undefined;
   function refresh() {
     if (timer) return;
@@ -86,14 +101,13 @@ export async function activate(context: vscode.ExtensionContext) {
     }
   };
   function snapshot(key: string, view: View) {
-    const available = roots();
     const list = [...tasks.values()]
-      .filter((task) => available.includes(task.root) && (!key || task.id === key))
+      .filter((task) => taskRoots.has(task.root) && (!key || task.id === key))
       .sort((firstTask, secondTask) => secondTask.updated - firstTask.updated);
     const payload: ExtensionMessage = {
       type: 'snapshot',
       tasks: list.map((task) => projectTask(task, key, view.id)),
-      roots: available,
+      roots: repositories,
       taskId: key || undefined,
       id: view.id,
       root: view.root,
@@ -126,7 +140,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   function getTask(id: string) {
     const task = tasks.get(id);
-    if (!task || !roots().includes(task.root))
+    if (!task || !taskRoots.has(task.root))
       throw Error('Reopen the workspace folder for this task.');
     return task;
   }
@@ -136,7 +150,7 @@ export async function activate(context: vscode.ExtensionContext) {
   ) {
     switch (message.type) {
       case 'models': {
-        if (!roots().includes(message.root)) throw Error('Choose an open folder.');
+        if (!taskRoots.has(message.root)) throw Error('Choose an open folder.');
         const models = await agents[message.provider].models(message.root);
         return reply({ type: 'models', provider: message.provider, models });
       }
@@ -148,7 +162,7 @@ export async function activate(context: vscode.ExtensionContext) {
       case 'open':
         return openTask(getTask(message.taskId), message.id);
       case 'create': {
-        if (!roots().includes(message.root)) throw Error('Choose an open workspace folder.');
+        if (!repositories.includes(message.root)) throw Error('Choose an available repository.');
         const task = newTask(message);
         tasks.set(task.id, task);
         openTask(task, task.conversations[0].id);
@@ -255,22 +269,46 @@ export async function activate(context: vscode.ExtensionContext) {
     panel.webview.html = renderHtml(panel.webview, context.extensionUri);
   }
   const change = new vscode.EventEmitter<vscode.TreeItem | undefined>();
-  const tree = createWorkspaceTree(roots, change);
+  const tree = createWorkspaceTree(() => repositories, change);
+  let pendingRefresh = Promise.resolve();
+
+  async function refreshRepositories() {
+    await loadRepositories();
+
+    const dashboard = views.get('');
+    if (dashboard?.root && !repositories.includes(dashboard.root)) dashboard.root = undefined;
+
+    change.fire(undefined);
+    refresh();
+  }
+
+  function scheduleRefresh() {
+    pendingRefresh = pendingRefresh.then(refreshRepositories).catch((error) => {
+      void vscode.window.showErrorMessage('Could not refresh repositories. ' + String(error));
+    });
+
+    return pendingRefresh;
+  }
+
   context.subscriptions.push(
     tree,
     change,
     files,
     vscode.commands.registerCommand('monoflow.openPanel', (root?: string) =>
-      openTask(undefined, undefined, typeof root === 'string' ? root : undefined),
+      openTask(
+        undefined,
+        undefined,
+        typeof root === 'string' && repositories.includes(root) ? root : undefined,
+      ),
     ),
-    vscode.workspace.onDidChangeWorkspaceFolders(async () => {
-      await load();
-      change.fire(undefined);
-      refresh();
-    }),
+    vscode.commands.registerCommand('monoflow.refreshRepositories', scheduleRefresh),
+    vscode.workspace.onDidChangeWorkspaceFolders(scheduleRefresh),
   );
   return {
     tree,
+    get repositories() {
+      return [...repositories];
+    },
     get panel() {
       return views.get('')?.panel;
     },
