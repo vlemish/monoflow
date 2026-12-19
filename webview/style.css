@@ -1,0 +1,16 @@
+body {
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+}
+main {
+  margin: 12vh auto;
+  text-align: center;
+}
+h1 {
+  font-size: 1.6rem;
+  font-weight: 500;
+}
+p {
+  color: var(--vscode-descriptionForeground);
+}
