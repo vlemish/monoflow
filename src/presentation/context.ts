@@ -11,7 +11,7 @@ export class WorkspaceContext implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private last = vscode.window.activeTextEditor;
 
-  constructor() {
+  constructor(private readonly isAvailableRoot: (root: string) => boolean) {
     this.disposables.push(
       vscode.window.onDidChangeActiveTextEditor((e) => {
         if (e) this.last = e;
@@ -30,9 +30,10 @@ export class WorkspaceContext implements vscode.Disposable {
         return;
       }
 
-      const folder = this.findWorkspaceFolder(message.root);
-      if (!folder) throw new Error('Workspace folder is not open');
-      const canonicalRoot = await realpath(folder.uri.fsPath);
+      if (!this.isAvailableRoot(message.root)) throw new Error('Repository is not open');
+
+      const folder = vscode.Uri.file(message.root);
+      const canonicalRoot = await realpath(folder.fsPath);
 
       if (message.type === 'files') {
         await this.replyWithFiles(folder, message.query, reply);
@@ -59,25 +60,19 @@ export class WorkspaceContext implements vscode.Disposable {
     await vscode.env.openExternal(vscode.Uri.parse(url.toString()));
   }
 
-  private findWorkspaceFolder(rootPath: string): vscode.WorkspaceFolder | undefined {
-    return vscode.workspace.workspaceFolders?.find(
-      (folder) => resolve(folder.uri.fsPath) === resolve(rootPath),
-    );
-  }
-
   private async replyWithFiles(
-    folder: vscode.WorkspaceFolder,
+    folder: vscode.Uri,
     query: string,
     reply: (message: ExtensionMessage) => void,
   ): Promise<void> {
     const paths = await this.search(folder, query);
-    reply({ type: 'files', root: folder.uri.fsPath, query, paths });
+    reply({ type: 'files', root: folder.fsPath, query, paths });
   }
 
   private async attachCurrentEditorOrChooseFile(
     selectionOnly: boolean,
     canonicalRoot: string,
-    folder: vscode.WorkspaceFolder,
+    folder: vscode.Uri,
     reply: (message: ExtensionMessage) => void,
   ): Promise<void> {
     const editor = this.getCurrentEditor();
@@ -110,7 +105,7 @@ export class WorkspaceContext implements vscode.Disposable {
   private async attachEditorContent(
     editor: vscode.TextEditor,
     selectionOnly: boolean,
-    folder: vscode.WorkspaceFolder,
+    folder: vscode.Uri,
     reply: (message: ExtensionMessage) => void,
   ): Promise<void> {
     const text = selectionOnly
@@ -120,10 +115,10 @@ export class WorkspaceContext implements vscode.Disposable {
       throw new Error('File exceeds 200,000 characters. Attach a selection instead.');
     }
 
-    const path = relative(folder.uri.fsPath, editor.document.uri.fsPath);
+    const path = relative(folder.fsPath, editor.document.uri.fsPath);
     reply({
       type: 'attached',
-      root: folder.uri.fsPath,
+      root: folder.fsPath,
       attachment: {
         path,
         text,
@@ -134,13 +129,13 @@ export class WorkspaceContext implements vscode.Disposable {
 
   private async chooseAndAttachFile(
     canonicalRoot: string,
-    folder: vscode.WorkspaceFolder,
+    folder: vscode.Uri,
     reply: (message: ExtensionMessage) => void,
   ): Promise<void> {
     const selectedFiles = await vscode.window.showOpenDialog({
       canSelectMany: false,
       openLabel: 'Attach file',
-      defaultUri: folder.uri,
+      defaultUri: folder,
     });
 
     const selectedFile = selectedFiles?.[0];
@@ -166,20 +161,20 @@ export class WorkspaceContext implements vscode.Disposable {
     editor.revealRange(new vscode.Range(position, position));
   }
 
-  private async search(folder: vscode.WorkspaceFolder, query: string): Promise<string[]> {
+  private async search(folder: vscode.Uri, query: string): Promise<string[]> {
     const needle = query.replace(/^@/, '').toLowerCase();
     const files = await vscode.workspace.findFiles(
       new vscode.RelativePattern(folder, '**/*'),
       '**/{.git,node_modules,dist}/**',
       needle ? undefined : 100,
     );
-    const paths = files.map((uri) => vscode.workspace.asRelativePath(uri, false));
+    const paths = files.map((uri) => relative(folder.fsPath, uri.fsPath).split(sep).join('/'));
     return paths.filter((path) => path.toLowerCase().includes(needle)).slice(0, 100);
   }
 
   private async attachFile(
     root: string,
-    folder: vscode.WorkspaceFolder,
+    folder: vscode.Uri,
     uri: vscode.Uri,
     reply: (m: ExtensionMessage) => void,
   ): Promise<void> {
@@ -191,7 +186,7 @@ export class WorkspaceContext implements vscode.Disposable {
       throw Error('File exceeds 200,000 characters. Attach a selection instead.');
     reply({
       type: 'attached',
-      root: folder.uri.fsPath,
+      root: folder.fsPath,
       attachment: { path: relative(root, uri.fsPath), text },
     });
   }
