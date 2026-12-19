@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { Conversation, Task } from '../domain/session.js';
 import type { WebviewMessage } from '../shared/protocol.js';
 
-type Start = Extract<WebviewMessage, { type: 'create' | 'add' }>;
-export function newConversation(input: Start): Conversation {
-  if (!input.draft.text.trim()) throw Error('Enter a prompt.');
+type ConversationInput = Extract<WebviewMessage, { type: 'create' | 'add' }>;
+
+export function newConversation(input: ConversationInput): Conversation {
+  const prompt = input.draft.text.trim();
+  if (!prompt) throw Error('Enter a prompt.');
+
   return {
     id: randomUUID(),
-    title: input.draft.text.trim().split('\n')[0].slice(0, 70),
+    title: prompt.split('\n')[0].slice(0, 70),
     provider: input.provider,
     settings: input.settings,
     draft: input.draft,
@@ -16,23 +19,32 @@ export function newConversation(input: Start): Conversation {
     status: 'idle',
   };
 }
-export function newTask(input: Extract<Start, { type: 'create' }>): Task {
-  const first = newConversation(input);
+
+function normalizeReferences(references: string[]) {
+  const trimmed = references.map((reference) => reference.trim()).filter(Boolean);
+  return [...new Set(trimmed)];
+}
+
+export function newTask(input: Extract<ConversationInput, { type: 'create' }>): Task {
+  const initialConversation = newConversation(input);
+
   return {
     id: randomUUID(),
     root: input.root,
-    title: input.title.trim() || first.title,
-    references: [...new Set(input.references.map((s) => s.trim()).filter(Boolean))],
+    title: input.title.trim() || initialConversation.title,
+    references: normalizeReferences(input.references),
     updated: Date.now(),
-    conversations: [first],
+    conversations: [initialConversation],
   };
 }
+
 export function recover(task: Task) {
-  for (const c of task.conversations) {
-    if (c.status === 'running' || c.status === 'waiting') {
-      c.status = 'interrupted';
-      c.approvals = [];
+  for (const conversation of task.conversations) {
+    if (conversation.status === 'running' || conversation.status === 'waiting') {
+      conversation.status = 'interrupted';
+      conversation.approvals = [];
     }
   }
+
   return task;
 }
