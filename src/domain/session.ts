@@ -1,10 +1,15 @@
 import * as z from 'zod/mini';
+import { ConversationStatus, EntryKind, PermissionMode } from './session.constants.js';
 
 export const provider = z.enum(['claude', 'codex']);
 
 export const settings = z.strictObject({
   model: z.string(), // empty means provider default
-  permission: z.enum(['default', 'read-only', 'workspace-write']),
+  permission: z.enum([
+    PermissionMode.Default,
+    PermissionMode.ReadOnly,
+    PermissionMode.WorkspaceWrite,
+  ]),
 });
 
 export const attachment = z.strictObject({
@@ -16,7 +21,13 @@ export const attachment = z.strictObject({
 export const draft = z.strictObject({ text: z.string(), attachments: z.array(attachment) });
 
 export const entry = z.strictObject({
-  kind: z.enum(['user', 'assistant', 'tool', 'error', 'notice']),
+  kind: z.enum([
+    EntryKind.User,
+    EntryKind.Assistant,
+    EntryKind.Tool,
+    EntryKind.Error,
+    EntryKind.Notice,
+  ]),
   text: z.string(),
   title: z.optional(z.string()),
   files: z.optional(z.array(z.string())),
@@ -34,7 +45,13 @@ export const conversation = z.strictObject({
   draft,
   sessionId: z.optional(z.string()),
   entries: z.array(entry),
-  status: z.enum(['idle', 'running', 'waiting', 'interrupted', 'failed']),
+  status: z.enum([
+    ConversationStatus.Idle,
+    ConversationStatus.Running,
+    ConversationStatus.Waiting,
+    ConversationStatus.Interrupted,
+    ConversationStatus.Failed,
+  ]),
   approvals: z.array(approval),
 });
 
