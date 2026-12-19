@@ -2,7 +2,9 @@ import * as z from 'zod/mini';
 import { attachment, draft, provider, settings, task } from '../domain/session.js';
 
 const version = z.literal(1);
+
 const conversationTarget = { taskId: z.string(), id: z.string() };
+
 const conversationInput = { provider, settings, draft };
 
 export const WebviewMessageSchema = z.discriminatedUnion('type', [
@@ -56,5 +58,7 @@ export const ExtensionMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('attached'), root: z.string(), attachment }),
   z.strictObject({ type: z.literal('error'), text: z.string() }),
 ]);
+
 export type WebviewMessage = z.infer<typeof WebviewMessageSchema>;
+
 export type ExtensionMessage = z.infer<typeof ExtensionMessageSchema>;
