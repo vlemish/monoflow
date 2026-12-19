@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Memento } from 'vscode';
 
 export type Provider = 'codex' | 'claude';
+
 export type TaskStatus = 'Idle' | 'In progress' | 'Stopped' | 'Finished' | 'Failed' | 'Disconnected';
 
 export interface ArtifactLink {

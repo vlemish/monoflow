@@ -1,4 +1,5 @@
 import { build, context } from 'esbuild';
+
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
 const jobs = [
@@ -28,6 +29,7 @@ const jobs = [
     minify: production,
   },
 ];
+
 if (watch) {
   const contexts = await Promise.all(jobs.map((options) => context(options)));
   await Promise.all(contexts.map((item) => item.watch()));

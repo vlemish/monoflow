@@ -21,22 +21,24 @@ interface View {
   id?: string;
   root?: string;
 }
+
 let close: (() => Promise<void>) | undefined;
+
 export function deactivate() {
   return close?.();
 }
 
 export async function activate(context: vscode.ExtensionContext) {
-  const roots = () => vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath) ?? [];
+  const roots = getWorkspaceRoots;
   const views = new Map<string, View>();
   const files = new WorkspaceContext();
   const config = vscode.workspace.getConfiguration('monoflow');
   await mkdir(context.globalStorageUri.fsPath, { recursive: true });
-  const db = storage(join(context.globalStorageUri.fsPath, 'sessions.sqlite'));
+  const database = storage(join(context.globalStorageUri.fsPath, 'sessions.sqlite'));
   const tasks = new Map<string, Task>();
   async function load() {
     const missing = roots().filter((root) => ![...tasks.values()].some((t) => t.root === root));
-    for (const task of await db.list(missing)) tasks.set(task.id, recover(task));
+    for (const task of await database.list(missing)) tasks.set(task.id, recover(task));
   }
   await load();
   let timer: NodeJS.Timeout | undefined;
@@ -63,7 +65,7 @@ export async function activate(context: vscode.ExtensionContext) {
     clearTimeout(drafts.get(task.id));
     drafts.delete(task.id);
     task.updated = Date.now();
-    return db.save(task);
+    return database.save(task);
   };
   const agents = {
     claude: new Claude(config.get('claudeExecutable', 'claude')),
@@ -75,26 +77,22 @@ export async function activate(context: vscode.ExtensionContext) {
     await execution.dispose();
     clearTimeout(timer);
     try {
-      await Promise.all([...drafts.keys()].map((id) => save(tasks.get(id)!)));
+      const pendingDrafts = [...drafts.keys()]
+        .map((taskId) => tasks.get(taskId))
+        .filter((task): task is Task => !!task);
+      await Promise.all(pendingDrafts.map(save));
     } finally {
-      await db.close();
+      await database.close();
     }
   };
   function snapshot(key: string, view: View) {
     const available = roots();
     const list = [...tasks.values()]
-      .filter((t) => available.includes(t.root) && (!key || t.id === key))
-      .sort((a, b) => b.updated - a.updated);
+      .filter((task) => available.includes(task.root) && (!key || task.id === key))
+      .sort((firstTask, secondTask) => secondTask.updated - firstTask.updated);
     const payload: ExtensionMessage = {
       type: 'snapshot',
-      tasks: list.map((task) => ({
-        ...task,
-        conversations: task.conversations.map((c) =>
-          key && (view.id ?? task.conversations[0].id) === c.id
-            ? c
-            : { ...c, entries: [], approvals: [], draft: { text: '', attachments: [] } },
-        ),
-      })),
+      tasks: list.map((task) => projectTask(task, key, view.id)),
       roots: available,
       taskId: key || undefined,
       id: view.id,
@@ -102,56 +100,107 @@ export async function activate(context: vscode.ExtensionContext) {
     };
     void view.panel.webview.postMessage(payload);
   }
-  function get(id: string) {
+  function projectTask(task: Task, taskId: string, selectedConversationId?: string): Task {
+    const visibleConversationId = selectedConversationId ?? task.conversations[0].id;
+    return {
+      ...task,
+      conversations: task.conversations.map((conversation) =>
+        shouldIncludeConversationDetails(taskId, visibleConversationId, conversation.id)
+          ? conversation
+          : omitConversationDetails(conversation),
+      ),
+    };
+  }
+
+  function shouldIncludeConversationDetails(
+    taskId: string,
+    visibleConversationId: string,
+    conversationId: string,
+  ) {
+    return taskId !== '' && visibleConversationId === conversationId;
+  }
+
+  function omitConversationDetails(conversation: Task['conversations'][number]) {
+    return { ...conversation, entries: [], approvals: [], draft: { text: '', attachments: [] } };
+  }
+
+  function getTask(id: string) {
     const task = tasks.get(id);
     if (!task || !roots().includes(task.root))
       throw Error('Reopen the workspace folder for this task.');
     return task;
   }
-  async function handle(
-    m: Exclude<WebviewMessage, { type: 'ready' | 'connected' }>,
-    reply: (m: ExtensionMessage) => void,
+  async function handleWebviewMessage(
+    message: Exclude<WebviewMessage, { type: 'ready' | 'connected' }>,
+    reply: (message: ExtensionMessage) => void,
   ) {
-    switch (m.type) {
+    switch (message.type) {
       case 'models': {
-        if (!roots().includes(m.root)) throw Error('Choose an open folder.');
-        const models = await agents[m.provider].models(m.root);
-        return reply({ type: 'models', provider: m.provider, models });
+        if (!roots().includes(message.root)) throw Error('Choose an open folder.');
+        const models = await agents[message.provider].models(message.root);
+        return reply({ type: 'models', provider: message.provider, models });
       }
       case 'files':
       case 'file':
       case 'attach':
       case 'link':
-        return files.handle(m, reply);
+        return files.handle(message, reply);
       case 'open':
-        return open(get(m.taskId), m.id);
+        return openTask(getTask(message.taskId), message.id);
       case 'create': {
-        if (!roots().includes(m.root)) throw Error('Choose an open workspace folder.');
-        const task = newTask(m);
+        if (!roots().includes(message.root)) throw Error('Choose an open workspace folder.');
+        const task = newTask(message);
         tasks.set(task.id, task);
-        open(task, task.conversations[0].id);
+        openTask(task, task.conversations[0].id);
         return execution.start(task, task.conversations[0]);
       }
     }
-    const task = get(m.taskId);
-    if (m.type === 'add') {
-      const c = newConversation(m);
-      task.conversations.push(c);
-      open(task, c.id);
-      return execution.start(task, c);
+    const task = getTask(message.taskId);
+    if (message.type === 'add') {
+      const conversation = newConversation(message);
+      task.conversations.push(conversation);
+      openTask(task, conversation.id);
+      return execution.start(task, conversation);
     }
-    const c = task.conversations.find((c) => c.id === m.id);
-    if (!c) throw Error('Unknown conversation');
-    if (m.type === 'answer') return execution.answer(c.id, m.approvalId, m.allow);
-    if (m.type === 'stop') return execution.stop(c.id);
-    const active = c.status === 'running' || c.status === 'waiting';
-    if (active && m.type === 'send') throw Error('Wait for this turn or stop it first.');
-    c.draft = m.draft;
-    if (!active) c.settings = m.settings;
-    if (m.type === 'save') return queueDraft(task);
-    return execution.start(task, c);
+    return handleConversationAction(message, task);
   }
-  function open(task?: Task, id?: string, root?: string) {
+  async function handleConversationAction(
+    message: Exclude<
+      WebviewMessage,
+      {
+        type:
+          | 'ready'
+          | 'connected'
+          | 'models'
+          | 'files'
+          | 'file'
+          | 'attach'
+          | 'link'
+          | 'open'
+          | 'create'
+          | 'add';
+      }
+    >,
+    task: Task,
+  ) {
+    const conversation = task.conversations.find((item) => item.id === message.id);
+    if (!conversation) throw Error('Unknown conversation');
+
+    if (message.type === 'answer')
+      return execution.answer(conversation.id, message.approvalId, message.allow);
+    if (message.type === 'stop') return execution.stop(conversation.id);
+
+    const active = conversation.status === 'running' || conversation.status === 'waiting';
+    if (active && message.type === 'send') throw Error('Wait for this turn or stop it first.');
+
+    conversation.draft = message.draft;
+    if (!active) conversation.settings = message.settings;
+    if (message.type === 'save') return queueDraft(task);
+
+    return execution.start(task, conversation);
+  }
+
+  function openTask(task?: Task, id?: string, root?: string) {
     const key = task?.id ?? '';
     const existing = views.get(key);
     if (existing) {
@@ -180,18 +229,24 @@ export async function activate(context: vscode.ExtensionContext) {
       }),
     };
     views.set(key, view);
-    const reply = (m: ExtensionMessage) => {
-      void panel.webview.postMessage(m);
+    const reply = (message: ExtensionMessage) => {
+      void panel.webview.postMessage(message);
     };
     const receive = panel.webview.onDidReceiveMessage((value: unknown) => {
-      const parsed = WebviewMessageSchema.safeParse(value);
-      if (!parsed.success) return;
-      const m = parsed.data;
-      if (m.type === 'ready') {
+      const parsedMessage = WebviewMessageSchema.safeParse(value);
+      if (!parsedMessage.success) return;
+
+      const message = parsedMessage.data;
+      if (message.type === 'ready') {
         reply({ type: 'acknowledge', version: 1 });
         snapshot(key, view);
-      } else if (m.type === 'connected') connected();
-      else void handle(m, reply).catch((error) => reply({ type: 'error', text: String(error) }));
+      } else if (message.type === 'connected') {
+        connected();
+      } else {
+        void handleWebviewMessage(message, reply).catch((error) =>
+          reply({ type: 'error', text: String(error) }),
+        );
+      }
     });
     panel.onDidDispose(() => {
       views.delete(key);
@@ -200,36 +255,13 @@ export async function activate(context: vscode.ExtensionContext) {
     panel.webview.html = renderHtml(panel.webview, context.extensionUri);
   }
   const change = new vscode.EventEmitter<vscode.TreeItem | undefined>();
-  const tree = vscode.window.createTreeView('monoflow.tasks', {
-    treeDataProvider: {
-      onDidChangeTreeData: change.event,
-      getTreeItem: (item) => item,
-      getChildren: (parent) => {
-        if (!parent) {
-          const home = new vscode.TreeItem('Workspace');
-          home.iconPath = new vscode.ThemeIcon('home');
-          home.command = { command: 'monoflow.openPanel', title: 'Open workspace' };
-          return [
-            home,
-            new vscode.TreeItem('Repositories', vscode.TreeItemCollapsibleState.Expanded),
-          ];
-        }
-        return roots().map((root) => {
-          const item = new vscode.TreeItem(basename(root));
-          item.tooltip = root;
-          item.iconPath = new vscode.ThemeIcon('repo');
-          item.command = { command: 'monoflow.openPanel', title: 'Open folder', arguments: [root] };
-          return item;
-        });
-      },
-    },
-  });
+  const tree = createWorkspaceTree(roots, change);
   context.subscriptions.push(
     tree,
     change,
     files,
     vscode.commands.registerCommand('monoflow.openPanel', (root?: string) =>
-      open(undefined, undefined, typeof root === 'string' ? root : undefined),
+      openTask(undefined, undefined, typeof root === 'string' ? root : undefined),
     ),
     vscode.workspace.onDidChangeWorkspaceFolders(async () => {
       await load();
@@ -247,6 +279,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   };
 }
+
 function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
   const asset = (file: string) =>
     webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'dist', file));
@@ -264,4 +297,49 @@ function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
   <script nonce="${nonce}" src="${asset('webview.js')}"></script>
 </body>
 </html>`;
+}
+
+function getWorkspaceRoots(): string[] {
+  return vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? [];
+}
+
+function createWorkspaceTree(
+  roots: () => string[],
+  change: vscode.EventEmitter<vscode.TreeItem | undefined>,
+): vscode.TreeView<vscode.TreeItem> {
+  return vscode.window.createTreeView('monoflow.tasks', {
+    treeDataProvider: {
+      onDidChangeTreeData: change.event,
+      getTreeItem: (treeItem) => treeItem,
+      getChildren: (parent) => {
+        if (!parent) return createWorkspaceTreeItems();
+        return createRepositoryTreeItems(roots());
+      },
+    },
+  });
+}
+
+function createWorkspaceTreeItems(): vscode.TreeItem[] {
+  const workspaceItem = new vscode.TreeItem('Workspace');
+  workspaceItem.iconPath = new vscode.ThemeIcon('home');
+  workspaceItem.command = { command: 'monoflow.openPanel', title: 'Open workspace' };
+
+  return [
+    workspaceItem,
+    new vscode.TreeItem('Repositories', vscode.TreeItemCollapsibleState.Expanded),
+  ];
+}
+
+function createRepositoryTreeItems(roots: string[]): vscode.TreeItem[] {
+  return roots.map((root) => {
+    const repositoryItem = new vscode.TreeItem(basename(root));
+    repositoryItem.tooltip = root;
+    repositoryItem.iconPath = new vscode.ThemeIcon('repo');
+    repositoryItem.command = {
+      command: 'monoflow.openPanel',
+      title: 'Open folder',
+      arguments: [root],
+    };
+    return repositoryItem;
+  });
 }
