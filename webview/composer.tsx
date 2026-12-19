@@ -5,76 +5,96 @@ interface Props {
   task?: Task;
   conversation?: Conversation;
   root: string;
-  post: (m: WebviewMessage) => void;
+  post: (message: WebviewMessage) => void;
   title?: string;
   references?: string[];
   onCreate?: () => void;
 }
+
+function getSubmitLabel(conversation?: Conversation): string {
+  if (!conversation) return 'Start session';
+  if (conversation.status === 'interrupted') return 'Resume & send';
+  return 'Send';
+}
+
+function getPermissionLabel(provider: Provider): string {
+  if (provider === 'claude') return 'Accept edits';
+  return 'Workspace write';
+}
+
 export function Composer({
   task,
-  conversation: c,
+  conversation,
   root,
   post,
   title = '',
   references = [],
   onCreate,
 }: Props) {
-  const [draft, setDraft] = useState<Draft>(c?.draft ?? { text: '', attachments: [] });
-  const [provider, setProvider] = useState<Provider>(c?.provider ?? 'codex');
+  const [draft, setDraft] = useState<Draft>(conversation?.draft ?? { text: '', attachments: [] });
+  const [provider, setProvider] = useState<Provider>(conversation?.provider ?? 'codex');
   const [settings, setSettings] = useState<Settings>(
-    c?.settings ?? { model: '', permission: 'default' },
+    conversation?.settings ?? { model: '', permission: 'default' },
   );
   const [query, setQuery] = useState<string>();
   const [paths, setPaths] = useState<string[]>([]);
-  const active = c?.status === 'waiting' || c?.status === 'running';
-  function update(next: Draft, options = settings) {
-    setDraft(next);
-    setSettings(options);
-    if (task && c)
-      post({ type: 'save', taskId: task.id, id: c.id, draft: next, settings: options });
+  const isActive = conversation?.status === 'waiting' || conversation?.status === 'running';
+  function updateDraft(nextDraft: Draft, nextSettings = settings) {
+    setDraft(nextDraft);
+    setSettings(nextSettings);
+    if (task && conversation) {
+      post({
+        type: 'save',
+        taskId: task.id,
+        id: conversation.id,
+        draft: nextDraft,
+        settings: nextSettings,
+      });
+    }
   }
   useEffect(() => {
-    if (c?.status === 'failed' && !draft.text) setDraft(c.draft);
-  }, [c?.status]);
+    if (conversation?.status === 'failed' && !draft.text) setDraft(conversation.draft);
+  }, [conversation?.status]);
   useEffect(() => {
     function receive(event: MessageEvent) {
       const parsed = ExtensionMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
-      const m = parsed.data;
-      if (m.type === 'attached' && m.root === root)
-        update({ ...draft, attachments: [...draft.attachments, m.attachment] });
-      if (m.type === 'files' && m.root === root && m.query === query) setPaths(m.paths);
+      const message = parsed.data;
+      if (message.type === 'attached' && message.root === root)
+        updateDraft({ ...draft, attachments: [...draft.attachments, message.attachment] });
+      if (message.type === 'files' && message.root === root && message.query === query)
+        setPaths(message.paths);
     }
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
   });
-  function search(value?: string) {
-    setQuery(value);
+  function searchFiles(queryValue?: string) {
+    setQuery(queryValue);
     setPaths([]);
-    if (value !== undefined) post({ type: 'files', root, query: value });
+    if (queryValue !== undefined) post({ type: 'files', root, query: queryValue });
   }
   function send() {
-    if (active || !draft.text.trim()) return;
+    if (isActive || !draft.text.trim()) return;
     const payload = { draft, settings, provider };
     if (!task) {
       post({ type: 'create', title, references, root, ...payload });
       onCreate?.();
-    } else if (!c) post({ type: 'add', taskId: task.id, ...payload });
+    } else if (!conversation) post({ type: 'add', taskId: task.id, ...payload });
     else {
-      post({ type: 'send', taskId: task.id, id: c.id, draft, settings });
+      post({ type: 'send', taskId: task.id, id: conversation.id, draft, settings });
       setDraft({ text: '', attachments: [] });
     }
-    search();
+    searchFiles();
   }
   return (
     <div class="form">
-      {!c && (
+      {!conversation && (
         <label>
           Agent
           <select
             value={provider}
-            onChange={(e) => {
-              setProvider(e.currentTarget.value as Provider);
+            onChange={(event) => {
+              setProvider(event.currentTarget.value as Provider);
               setSettings({ model: '', permission: 'default' });
             }}
           >
@@ -87,29 +107,29 @@ export function Composer({
         <label>
           Model
           <input
-            disabled={active}
+            disabled={isActive}
             value={settings.model}
             placeholder="Default"
-            onInput={(e) => update(draft, { ...settings, model: e.currentTarget.value })}
+            onInput={(event) =>
+              updateDraft(draft, { ...settings, model: event.currentTarget.value })
+            }
           />
         </label>
         <label>
           Permissions
           <select
-            disabled={active}
+            disabled={isActive}
             value={settings.permission}
-            onChange={(e) =>
-              update(draft, {
+            onChange={(event) =>
+              updateDraft(draft, {
                 ...settings,
-                permission: e.currentTarget.value as Settings['permission'],
+                permission: event.currentTarget.value as Settings['permission'],
               })
             }
           >
             <option value="default">Default</option>
             <option value="read-only">Read only</option>
-            <option value="workspace-write">
-              {provider === 'claude' ? 'Accept edits' : 'Workspace write'}
-            </option>
+            <option value="workspace-write">{getPermissionLabel(provider)}</option>
           </select>
         </label>
       </div>
@@ -118,16 +138,16 @@ export function Composer({
           <div class="picker">
             <div class="row">
               <strong>Workspace files</strong>
-              <button onClick={() => search()}>Close</button>
+              <button onClick={() => searchFiles()}>Close</button>
             </div>
             {paths.map((path) => (
               <button
                 onClick={() => {
-                  update({
+                  updateDraft({
                     text: draft.text.replace(/@[^\s@]*$/, ''),
                     attachments: [...draft.attachments, { path }],
                   });
-                  search();
+                  searchFiles();
                 }}
               >
                 {path}
@@ -135,30 +155,38 @@ export function Composer({
             ))}
           </div>
         )}
-        {draft.attachments.map((a, i) => (
+        {draft.attachments.map((attachment) => (
           <button
             onClick={() =>
-              update({ ...draft, attachments: draft.attachments.filter((_, j) => j !== i) })
+              updateDraft({
+                ...draft,
+                attachments: draft.attachments.filter((candidate) => candidate !== attachment),
+              })
             }
           >
-            {a.path}
-            {a.line ? ' · ' + a.line : ''} ×
+            {attachment.path}
+            {attachment.line ? ' · ' + attachment.line : ''} ×
           </button>
         ))}
         <textarea
-          rows={c ? 2 : 4}
+          rows={conversation ? 2 : 4}
           aria-label="Prompt"
-          placeholder={c ? 'Send a message…' : 'Describe what you want to do…'}
+          placeholder={conversation ? 'Send a message…' : 'Describe what you want to do…'}
           value={draft.text}
-          onInput={(e) => {
-            const text = e.currentTarget.value;
-            update({ ...draft, text });
-            search(text.match(/(?:^|\s)@([^\s@]*)$/)?.[1]);
+          onInput={(event) => {
+            const text = event.currentTarget.value;
+            updateDraft({ ...draft, text });
+            searchFiles(text.match(/(?:^|\s)@([^\s@]*)$/)?.[1]);
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') search();
-            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && query === undefined) {
-              e.preventDefault();
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') searchFiles();
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.isComposing &&
+              query === undefined
+            ) {
+              event.preventDefault();
               send();
             }
           }}
@@ -168,14 +196,16 @@ export function Composer({
           <button onClick={() => post({ type: 'attach', selection: true, root })}>
             + Selection
           </button>
-          <button aria-label="Find file" onClick={() => search('')}>
+          <button aria-label="Find file" onClick={() => searchFiles('')}>
             @
           </button>
-          {active && task && c ? (
-            <button onClick={() => post({ type: 'stop', taskId: task.id, id: c.id })}>Stop</button>
+          {isActive && task && conversation ? (
+            <button onClick={() => post({ type: 'stop', taskId: task.id, id: conversation.id })}>
+              Stop
+            </button>
           ) : (
             <button class="primary" disabled={!draft.text.trim()} onClick={send}>
-              {!c ? 'Start session' : c.status === 'interrupted' ? 'Resume & send' : 'Send'}
+              {getSubmitLabel(conversation)}
             </button>
           )}
         </div>

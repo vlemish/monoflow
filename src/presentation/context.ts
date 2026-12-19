@@ -20,76 +20,147 @@ export class WorkspaceContext implements vscode.Disposable {
     for (const item of this.disposables) item.dispose();
   }
 
-  async handle(message: ContextMessage, reply: (m: ExtensionMessage) => void): Promise<void> {
+  async handle(message: ContextMessage, reply: (message: ExtensionMessage) => void): Promise<void> {
     try {
       if (message.type === 'link') {
-        const url = new URL(message.url);
-        if (!['http:', 'https:'].includes(url.protocol))
-          throw new Error('Only HTTP and HTTPS links can be opened');
-        await vscode.env.openExternal(vscode.Uri.parse(url.toString()));
+        await this.openLink(message.url);
         return;
       }
-      const folder = vscode.workspace.workspaceFolders?.find(
-        (item) => resolve(item.uri.fsPath) === resolve(message.root),
-      );
+
+      const folder = this.findWorkspaceFolder(message.root);
       if (!folder) throw new Error('Workspace folder is not open');
-      const root = await realpath(folder.uri.fsPath);
+      const canonicalRoot = await realpath(folder.uri.fsPath);
+
       if (message.type === 'files') {
-        const paths = await this.search(folder, message.query);
-        reply({ type: 'files', root: folder.uri.fsPath, query: message.query, paths });
-      } else if (message.type === 'attach') {
-        const editor = vscode.window.activeTextEditor ?? this.last;
-        if (
-          message.selection &&
-          (!editor ||
-            editor.selection.isEmpty ||
-            editor.document.isClosed ||
-            !(await this.inside(root, editor.document.uri.fsPath)))
-        )
-          throw Error('Select code in a file from this workspace first.');
-        if (
-          editor &&
-          !editor.document.isClosed &&
-          editor.document.uri.scheme === 'file' &&
-          (await this.inside(root, editor.document.uri.fsPath))
-        ) {
-          const text = message.selection
-            ? editor.document.getText(editor.selection)
-            : editor.document.getText();
-          if (text.length > MAX_TEXT)
-            throw Error('File exceeds 200,000 characters. Attach a selection instead.');
-          const path = relative(folder.uri.fsPath, editor.document.uri.fsPath);
-          reply({
-            type: 'attached',
-            root: folder.uri.fsPath,
-            attachment: {
-              path,
-              text,
-              ...(message.selection ? { line: editor.selection.start.line + 1 } : {}),
-            },
-          });
-        } else {
-          const selected = await vscode.window.showOpenDialog({
-            canSelectMany: false,
-            openLabel: 'Attach file',
-            defaultUri: folder.uri,
-          });
-          if (selected?.[0]) await this.attachFile(root, folder, selected[0], reply);
-        }
-      } else {
-        const target = resolve(root, message.path);
-        if (!(await this.inside(root, target))) throw new Error('File is outside the workspace');
-        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(target));
-        const editor = await vscode.window.showTextDocument(doc, { preview: true });
-        if (message.line && message.line > 0) {
-          const pos = new vscode.Position(Math.min(message.line - 1, doc.lineCount - 1), 0);
-          editor.selection = new vscode.Selection(pos, pos);
-          editor.revealRange(new vscode.Range(pos, pos));
-        }
+        await this.replyWithFiles(folder, message.query, reply);
+        return;
       }
+
+      if (message.type === 'attach') {
+        await this.attachCurrentEditorOrChooseFile(message.selection, canonicalRoot, folder, reply);
+        return;
+      }
+
+      await this.openWorkspaceFile(canonicalRoot, message.path, message.line);
     } catch (error) {
       reply({ type: 'error', text: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  private async openLink(value: string): Promise<void> {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw new Error('Only HTTP and HTTPS links can be opened');
+    }
+
+    await vscode.env.openExternal(vscode.Uri.parse(url.toString()));
+  }
+
+  private findWorkspaceFolder(rootPath: string): vscode.WorkspaceFolder | undefined {
+    return vscode.workspace.workspaceFolders?.find(
+      (folder) => resolve(folder.uri.fsPath) === resolve(rootPath),
+    );
+  }
+
+  private async replyWithFiles(
+    folder: vscode.WorkspaceFolder,
+    query: string,
+    reply: (message: ExtensionMessage) => void,
+  ): Promise<void> {
+    const paths = await this.search(folder, query);
+    reply({ type: 'files', root: folder.uri.fsPath, query, paths });
+  }
+
+  private async attachCurrentEditorOrChooseFile(
+    selectionOnly: boolean,
+    canonicalRoot: string,
+    folder: vscode.WorkspaceFolder,
+    reply: (message: ExtensionMessage) => void,
+  ): Promise<void> {
+    const editor = this.getCurrentEditor();
+    const validEditor = await this.isEditorInWorkspace(editor, canonicalRoot);
+
+    if (selectionOnly && (!editor || editor.selection.isEmpty || !validEditor)) {
+      throw new Error('Select code in a file from this workspace first.');
+    }
+
+    if (editor && validEditor) {
+      await this.attachEditorContent(editor, selectionOnly, folder, reply);
+      return;
+    }
+
+    await this.chooseAndAttachFile(canonicalRoot, folder, reply);
+  }
+
+  private getCurrentEditor(): vscode.TextEditor | undefined {
+    return vscode.window.activeTextEditor ?? this.last;
+  }
+
+  private async isEditorInWorkspace(
+    editor: vscode.TextEditor | undefined,
+    canonicalRoot: string,
+  ): Promise<boolean> {
+    if (!editor || editor.document.isClosed || editor.document.uri.scheme !== 'file') return false;
+    return this.inside(canonicalRoot, editor.document.uri.fsPath);
+  }
+
+  private async attachEditorContent(
+    editor: vscode.TextEditor,
+    selectionOnly: boolean,
+    folder: vscode.WorkspaceFolder,
+    reply: (message: ExtensionMessage) => void,
+  ): Promise<void> {
+    const text = selectionOnly
+      ? editor.document.getText(editor.selection)
+      : editor.document.getText();
+    if (text.length > MAX_TEXT) {
+      throw new Error('File exceeds 200,000 characters. Attach a selection instead.');
+    }
+
+    const path = relative(folder.uri.fsPath, editor.document.uri.fsPath);
+    reply({
+      type: 'attached',
+      root: folder.uri.fsPath,
+      attachment: {
+        path,
+        text,
+        ...(selectionOnly ? { line: editor.selection.start.line + 1 } : {}),
+      },
+    });
+  }
+
+  private async chooseAndAttachFile(
+    canonicalRoot: string,
+    folder: vscode.WorkspaceFolder,
+    reply: (message: ExtensionMessage) => void,
+  ): Promise<void> {
+    const selectedFiles = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      openLabel: 'Attach file',
+      defaultUri: folder.uri,
+    });
+
+    const selectedFile = selectedFiles?.[0];
+    if (selectedFile) await this.attachFile(canonicalRoot, folder, selectedFile, reply);
+  }
+
+  private async openWorkspaceFile(
+    canonicalRoot: string,
+    filePath: string,
+    line?: number,
+  ): Promise<void> {
+    const targetPath = resolve(canonicalRoot, filePath);
+    if (!(await this.inside(canonicalRoot, targetPath))) {
+      throw new Error('File is outside the workspace');
+    }
+
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(targetPath));
+    const editor = await vscode.window.showTextDocument(document, { preview: true });
+    if (!line || line <= 0) return;
+
+    const position = new vscode.Position(Math.min(line - 1, document.lineCount - 1), 0);
+    editor.selection = new vscode.Selection(position, position);
+    editor.revealRange(new vscode.Range(position, position));
   }
 
   private async search(folder: vscode.WorkspaceFolder, query: string): Promise<string[]> {

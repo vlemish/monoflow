@@ -104,14 +104,13 @@ function handleMarkdownLink(event: MouseEvent, openFile: (path: string) => void)
 }
 
 function Chat({ task, conversation }: { task: Task; conversation: Conversation }) {
-  const c = conversation;
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
     if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [c]);
-  const target = { taskId: task.id, id: c.id };
-  const changed = [...new Set(c.entries.flatMap((entry) => entry.files ?? []))];
+  }, [conversation]);
+  const target = { taskId: task.id, id: conversation.id };
+  const changed = [...new Set(conversation.entries.flatMap((entry) => entry.files ?? []))];
   return (
     <>
       <div
@@ -123,7 +122,7 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
             transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
         }}
       >
-        {c.entries.map((entry) => (
+        {conversation.entries.map((entry) => (
           <TranscriptEntry
             key={entry.turn + entry.kind + entry.text.slice(0, 12)}
             entry={entry}
@@ -140,12 +139,12 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
             ))}
           </details>
         )}
-        {c.status === 'interrupted' && (
+        {conversation.status === 'interrupted' && (
           <p class="alert">The last turn was interrupted. Send a message to resume.</p>
         )}
-        {c.status === 'running' && <p role="status">Working…</p>}
+        {conversation.status === 'running' && <p role="status">Working…</p>}
       </div>
-      {c.approvals.map((a) => (
+      {conversation.approvals.map((a) => (
         <section key={a.id} class="alert">
           <strong>{a.title}</strong>
           <pre>{a.detail}</pre>
@@ -161,7 +160,7 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
           </div>
         </section>
       ))}
-      <Composer post={post} root={task.root} task={task} conversation={c} />
+      <Composer post={post} root={task.root} task={task} conversation={conversation} />
     </>
   );
 }
@@ -194,9 +193,9 @@ function TaskView({ task, conversationId }: { task: Task; conversationId?: strin
         <select
           aria-label="Conversation"
           value={conversation.id}
-          onChange={(e) => {
+          onChange={(event) => {
             setAdding(false);
-            post({ type: 'open', taskId: task.id, id: e.currentTarget.value });
+            post({ type: 'open', taskId: task.id, id: event.currentTarget.value });
           }}
         >
           {task.conversations.map((item) => (
@@ -277,7 +276,7 @@ function Dashboard({ data }: { data: Snapshot }) {
   const [root, setRoot] = useState(data.root ?? data.roots[0] ?? '');
   const [title, setTitle] = useState('');
   const [refs, setRefs] = useState('');
-  const list = data.tasks.filter((t) => !data.root || t.root === data.root);
+  const list = data.tasks.filter((task) => !data.root || task.root === data.root);
   if (creating)
     return (
       <main>
@@ -287,9 +286,9 @@ function Dashboard({ data }: { data: Snapshot }) {
         </header>
         <label>
           Repository
-          <select value={root} onChange={(e) => setRoot(e.currentTarget.value)}>
-            {data.roots.map((r) => (
-              <option value={r}>{r}</option>
+          <select value={root} onChange={(event) => setRoot(event.currentTarget.value)}>
+            {data.roots.map((workspaceRoot) => (
+              <option value={workspaceRoot}>{workspaceRoot}</option>
             ))}
           </select>
         </label>
@@ -298,7 +297,7 @@ function Dashboard({ data }: { data: Snapshot }) {
           <input
             value={title}
             placeholder="Use the first line of the prompt"
-            onInput={(e) => setTitle(e.currentTarget.value)}
+            onInput={(event) => setTitle(event.currentTarget.value)}
           />
         </label>
         <label>
@@ -306,7 +305,7 @@ function Dashboard({ data }: { data: Snapshot }) {
           <input
             value={refs}
             placeholder="Optional · ticket, URL or custom ID, separated by commas"
-            onInput={(e) => setRefs(e.currentTarget.value)}
+            onInput={(event) => setRefs(event.currentTarget.value)}
           />
         </label>
         <Composer
@@ -354,13 +353,13 @@ function App() {
     function receive(event: MessageEvent) {
       const parsed = ExtensionMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
-      const m = parsed.data;
-      if (m.type === 'acknowledge') {
+      const message = parsed.data;
+      if (message.type === 'acknowledge') {
         post({ type: 'connected', version: 1 });
-      } else if (m.type === 'snapshot') {
-        setData(m);
-      } else if (m.type === 'error') {
-        setError(m.text);
+      } else if (message.type === 'snapshot') {
+        setData(message);
+      } else if (message.type === 'error') {
+        setError(message.text);
       }
     }
     window.addEventListener('message', receive);
@@ -368,7 +367,7 @@ function App() {
     return () => window.removeEventListener('message', receive);
   }, []);
   if (!data) return <p>Loading workspace…</p>;
-  const task = data.tasks.find((t) => t.id === data.taskId);
+  const selectedTask = data.tasks.find((task) => task.id === data.taskId);
   return (
     <>
       {error && (
@@ -376,7 +375,7 @@ function App() {
           {error} <button onClick={() => setError('')}>Dismiss</button>
         </div>
       )}
-      {renderWorkspaceView(data, task)}
+      {renderWorkspaceView(data, selectedTask)}
     </>
   );
 }
