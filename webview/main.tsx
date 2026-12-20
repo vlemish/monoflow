@@ -1,15 +1,16 @@
 import { render } from 'preact';
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect } from 'preact/hooks';
 import {
   ExtensionMessageSchema,
   type ExtensionMessage,
   type WebviewMessage,
 } from '../src/shared/protocol.js';
-import type { Task, Conversation, Entry } from '../src/domain/session.js';
-import MarkdownIt from 'markdown-it';
-import hljs from 'highlight.js/lib/common';
+import type { Task, Conversation } from '../src/domain/session.js';
 import './style.css';
+import { TranscriptMessages } from './transcript.js';
+import { TranscriptScroll } from './scroll.js';
 import { Composer } from './composer.js';
+import { Icon } from './icon.js';
 
 declare function acquireVsCodeApi(): { postMessage(message: WebviewMessage): void };
 
@@ -18,124 +19,15 @@ const post = (message: WebviewMessage) => host.postMessage(message);
 
 type Snapshot = Extract<ExtensionMessage, { type: 'snapshot' }>;
 
-const markdownRenderer = new MarkdownIt({
-  html: false,
-  linkify: true,
-  highlight: (code, lang) =>
-    lang && hljs.getLanguage(lang) ? hljs.highlight(code, { language: lang }).value : '',
-});
-
-markdownRenderer.disable('image');
-
 const name = (path: string) => path.split(/[\\/]/).at(-1);
 
-function TranscriptEntry({ entry, task }: { entry: Entry; task: Task }) {
-  const copyEntryText = () => navigator.clipboard.writeText(entry.text);
-  const openFile = (path: string, line?: number) =>
-    post({ type: 'file', path, root: task.root, line });
-
-  return (
-    <article class={entry.kind}>
-      <TranscriptContent entry={entry} onCopy={copyEntryText} onOpenFile={openFile} />
-      {entry.attachments?.map((attachment) => (
-        <button class="link" onClick={() => openFile(attachment.path, attachment.line)}>
-          {attachment.path}
-          {attachment.line ? ' · ' + attachment.line : ''}
-        </button>
-      ))}
-      {entry.files?.map((path) => (
-        <button class="link" onClick={() => openFile(path)}>
-          {path} ↗
-        </button>
-      ))}
-    </article>
-  );
-}
-
-function TranscriptContent({
-  entry,
-  onCopy,
-  onOpenFile,
-}: {
-  entry: Entry;
-  onCopy: () => void;
-  onOpenFile: (path: string) => void;
-}) {
-  if (entry.kind === 'tool') {
-    return (
-      <details>
-        <summary>{entry.title}</summary>
-        <pre>{entry.text}</pre>
-        <button onClick={onCopy}>Copy output</button>
-      </details>
-    );
-  }
-
-  if (entry.kind === 'assistant') {
-    return (
-      <>
-        <div class="row">
-          <strong>Assistant</strong>
-          <button class="link" onClick={onCopy}>
-            Copy
-          </button>
-        </div>
-        <div
-          onClick={(event) => handleMarkdownLink(event, onOpenFile)}
-          dangerouslySetInnerHTML={{ __html: markdownRenderer.render(entry.text) }}
-        />
-      </>
-    );
-  }
-
-  return (
-    <>
-      {entry.kind === 'user' && <strong>You</strong>}
-      <div class="plain">{entry.text}</div>
-    </>
-  );
-}
-
-function handleMarkdownLink(event: MouseEvent, openFile: (path: string) => void) {
-  const anchor = (event.target as Element).closest('a');
-  if (!anchor) return;
-
-  event.preventDefault();
-  const href = anchor.getAttribute('href') ?? '';
-  if (/^https?:/i.test(href)) {
-    post({ type: 'link', url: href });
-    return;
-  }
-
-  openFile(decodeURI(href));
-}
-
 function Chat({ task, conversation }: { task: Task; conversation: Conversation }) {
-  const log = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  useEffect(() => {
-    if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [conversation]);
   const target = { taskId: task.id, id: conversation.id };
   const changed = [...new Set(conversation.entries.flatMap((entry) => entry.files ?? []))];
   return (
     <>
-      <div
-        class="transcript"
-        ref={log}
-        onScroll={(event) => {
-          const transcript = event.currentTarget;
-          follow.current =
-            transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48;
-        }}
-      >
-        {conversation.entries.map((entry) => (
-          <TranscriptEntry
-            key={entry.turn + entry.kind + entry.text.slice(0, 12)}
-            entry={entry}
-            task={task}
-          />
-        ))}
+      <TranscriptScroll>
+        <TranscriptMessages task={task} conversation={conversation} post={post} />
         {changed.length > 0 && (
           <details>
             <summary>Referenced files ({changed.length})</summary>
@@ -149,8 +41,12 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
         {conversation.status === 'interrupted' && (
           <p class="alert">The last turn was interrupted. Send a message to resume.</p>
         )}
-        {conversation.status === 'running' && <p role="status">Working…</p>}
-      </div>
+        {conversation.status === 'running' && (
+          <div class="working" role="status">
+            Working…
+          </div>
+        )}
+      </TranscriptScroll>
       {conversation.approvals.map((approval) => (
         <section key={approval.id} class="alert">
           <strong>{approval.title}</strong>
@@ -195,7 +91,19 @@ function TaskView({ task, conversationId }: { task: Task; conversationId?: strin
             )}
           </small>
         </div>
-        <button onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : '+ Conversation'}</button>
+        <button
+          title={adding ? 'Cancel new conversation' : 'Add conversation'}
+          aria-label={adding ? 'Cancel new conversation' : 'Add conversation'}
+          onClick={() => setAdding(!adding)}
+        >
+          {adding ? (
+            'Cancel'
+          ) : (
+            <>
+              <Icon name="plus" /> Conversation
+            </>
+          )}
+        </button>
       </header>
       <div class="row">
         <select
@@ -208,7 +116,7 @@ function TaskView({ task, conversationId }: { task: Task; conversationId?: strin
         >
           {task.conversations.map((item) => (
             <option value={item.id}>
-              {item.title} · {item.provider} · {item.status}
+              {item.title} · {item.provider}
             </option>
           ))}
         </select>
@@ -339,7 +247,7 @@ function Dashboard({ data }: { data: Snapshot }) {
           <small>{data.root ?? 'Monitor and reopen direct sessions.'}</small>
         </div>
         <button class="primary" disabled={!data.roots.length} onClick={() => setCreating(true)}>
-          + New task
+          <Icon name="plus" /> New task
         </button>
       </header>
       {!data.roots.length && <p>Open a folder in VS Code to start a session.</p>}
