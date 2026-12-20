@@ -6,6 +6,7 @@ export const CodexMethod = {
   ConfigRead: 'config/read',
   ThreadResume: 'thread/resume',
   ThreadStart: 'thread/start',
+  ThreadUnsubscribe: 'thread/unsubscribe',
   TurnStart: 'turn/start',
   TurnInterrupt: 'turn/interrupt',
   AgentMessageDelta: 'item/agentMessage/delta',
@@ -51,6 +52,7 @@ export interface CodexRpcResult {
   }>;
   nextCursor?: string;
   thread?: { id: string };
+  approvalsReviewer?: string;
   turn?: { id: string };
   account?: { type: string };
   config?: { model?: string | null; model_reasoning_effort?: string | null };

@@ -4,12 +4,18 @@ import { EventEmitter } from 'node:events';
 import { createInterface } from 'node:readline';
 import { expect, it, vi } from 'vitest';
 import { Codex } from './codex.js';
+import type { Settings } from '../domain/session.js';
 import type { AgentEvent } from '../ports/agent.js';
 
 function createAppServer(
   onTurn: (options: unknown) => void = () => {},
   configuredModel = 'custom',
   configuredEffort?: string,
+  review?: {
+    onThread: (method: string, params: unknown) => void;
+    effective: (requested?: string) => string | undefined;
+    resolved?: boolean;
+  },
 ) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
@@ -34,11 +40,14 @@ function createAppServer(
       ];
       return send({ id, result: { data } });
     }
-    if (method === 'thread/start') return send({ id, result: { thread: { id: 'a' } } });
-    if (method === 'thread/resume') {
-      if (params.sandbox || params.model || params.approvalPolicy)
-        return send({ id, error: { message: 'Unexpected override' } });
-      return send({ id, result: { thread: { id: params.threadId } } });
+    if (method === 'thread/unsubscribe') {
+      review?.onThread(method, params);
+      return send({ id, result: { status: 'unsubscribed' } });
+    }
+    if (method === 'thread/start' || method === 'thread/resume') {
+      review?.onThread(method, params);
+      const approvalsReviewer = review?.effective(params.approvalsReviewer);
+      return send({ id, result: { thread: { id: params.threadId ?? 'a' }, approvalsReviewer } });
     }
     if (method === 'turn/start') {
       onTurn(params);
@@ -54,6 +63,12 @@ function createAppServer(
         method: 'item/completed',
         params: { threadId, item: { type: 'agentMessage', text: threadId } },
       });
+      if (review?.resolved) {
+        return send({
+          method: 'turn/completed',
+          params: { threadId, turn: { status: 'completed' } },
+        });
+      }
       return send({
         id: threadId,
         method: 'item/commandExecution/requestApproval',
@@ -175,6 +190,169 @@ it('applies explicit effort on new and resumed turns and omits it for Default', 
     expect(onTurn.mock.calls[1][0].effort).toBe('medium');
     expect(onTurn.mock.calls[2][0]).not.toHaveProperty('effort');
   } finally {
+    agent.dispose();
+  }
+});
+
+function reviewerFixture(effective = (requested?: string) => requested, resolved = true) {
+  const onThread = vi.fn();
+  const onTurn = vi.fn();
+  const approve = vi.fn(async () => true);
+  const agent = new Codex('test', () =>
+    createAppServer(onTurn, 'custom', undefined, { onThread, effective, resolved }),
+  );
+
+  async function run(settings: Settings, sessionId?: string) {
+    const events = agent.run({
+      id: 'a',
+      root: '/repo',
+      prompt: 'test',
+      sessionId,
+      settings,
+      signal: new AbortController().signal,
+      approve,
+    });
+
+    for await (const event of events) expect(event.type).toBeTruthy();
+  }
+
+  return { agent, onThread, onTurn, approve, run };
+}
+
+const manual = { model: '', permission: 'workspace-write' } as const;
+
+const automatic = { ...manual, approvalsReviewer: 'auto_review' } as const;
+
+it('switches reviewers on resume and keeps workspace restrictions on each turn', async () => {
+  const { agent, onThread, onTurn, approve, run } = reviewerFixture();
+
+  try {
+    await run(automatic);
+    await run(manual, 'a');
+    await run(automatic, 'a');
+
+    for (const [index, reviewer] of ['auto_review', 'user', 'auto_review'].entries()) {
+      const review = { approvalPolicy: 'on-request', approvalsReviewer: reviewer };
+      expect(onThread.mock.calls[index]).toEqual([
+        index === 0 ? 'thread/start' : 'thread/resume',
+        expect.objectContaining({ ...review, sandbox: 'workspace-write' }),
+      ]);
+      expect(onTurn.mock.calls[index][0]).toMatchObject({
+        ...review,
+        sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/repo'], networkAccess: false },
+      });
+    }
+    expect(approve).not.toHaveBeenCalled();
+  } finally {
+    agent.dispose();
+  }
+});
+
+it('forwards requests that Codex still sends during automatic review', async () => {
+  const { agent, approve, run } = reviewerFixture(undefined, false);
+
+  try {
+    await run(automatic);
+
+    expect(approve).toHaveBeenCalledWith('Run command?', expect.stringContaining('test'));
+  } finally {
+    agent.dispose();
+  }
+});
+
+it.each([undefined, 'user'])(
+  'stops before sending a prompt if automatic review resolves to %s',
+  async (effective) => {
+    const { agent, onTurn, run } = reviewerFixture(() => effective);
+
+    try {
+      await expect(run(automatic)).rejects.toThrow('did not confirm automatic');
+      expect(onTurn).not.toHaveBeenCalled();
+    } finally {
+      agent.dispose();
+    }
+  },
+);
+
+it('keeps Default inherited and read-only non-interactive', async () => {
+  const { agent, onThread, onTurn, run } = reviewerFixture();
+
+  try {
+    await run({ model: '', permission: 'default' }, 'a');
+    await run({ model: '', permission: 'read-only' }, 'a');
+
+    expect(onThread.mock.calls[0][1]).toEqual({ cwd: '/repo', threadId: 'a' });
+    expect(onTurn.mock.calls[0][0]).toEqual({ threadId: 'a', input: expect.any(Array) });
+    expect(onTurn.mock.calls[1][0]).toMatchObject({
+      approvalPolicy: 'never',
+      sandboxPolicy: { type: 'readOnly' },
+    });
+    expect(onTurn.mock.calls[1][0]).not.toHaveProperty('approvalsReviewer');
+  } finally {
+    agent.dispose();
+  }
+});
+
+it('reopens a loaded session when resume returns the previous reviewer', async () => {
+  const effective = vi.fn().mockReturnValueOnce('auto_review').mockReturnValue('user');
+  const { agent, run, onThread, onTurn } = reviewerFixture(effective);
+
+  try {
+    await run(manual, 'a');
+
+    expect(onThread.mock.calls.map(([method]) => method)).toEqual([
+      'thread/resume',
+      'thread/unsubscribe',
+      'thread/resume',
+    ]);
+    expect(onThread.mock.calls[1][1]).toEqual({ threadId: 'a' });
+    expect(onTurn).toHaveBeenCalledTimes(1);
+    expect(onTurn.mock.calls[0][0].approvalsReviewer).toBe('user');
+  } finally {
+    agent.dispose();
+  }
+});
+
+it('does not send a prompt when reopening still returns the wrong reviewer', async () => {
+  const { agent, run, onTurn } = reviewerFixture(() => 'auto_review');
+
+  try {
+    await expect(run(manual, 'a')).rejects.toThrow('did not confirm manual');
+    expect(onTurn).not.toHaveBeenCalled();
+  } finally {
+    agent.dispose();
+  }
+});
+
+it('never unsubscribes an active conversation when another run requests a different reviewer', async () => {
+  const onThread = vi.fn();
+  const agent = new Codex('test', () =>
+    createAppServer(undefined, 'custom', undefined, {
+      onThread,
+      effective: () => 'user',
+      resolved: true,
+    }),
+  );
+  const request = {
+    id: 'a',
+    root: '/repo',
+    prompt: 'test',
+    sessionId: 'a',
+    settings: manual,
+    signal: new AbortController().signal,
+    approve: async () => true,
+  };
+  const first = agent.run(request)[Symbol.asyncIterator]();
+
+  try {
+    await first.next();
+    await first.next();
+    const second = agent.run({ ...request, settings: automatic })[Symbol.asyncIterator]();
+
+    await expect(second.next()).rejects.toThrow('already running');
+    expect(onThread.mock.calls.some(([method]) => method === 'thread/unsubscribe')).toBe(false);
+  } finally {
+    await first.return?.(undefined);
     agent.dispose();
   }
 });

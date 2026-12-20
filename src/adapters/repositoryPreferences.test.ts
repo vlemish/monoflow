@@ -45,3 +45,22 @@ it('shares defaults across worktrees and restores them only for visible roots', 
   reopened.setWorkspace([main]);
   expect(reopened.snapshot()).toEqual([{ root: main.root, ...preferences }]);
 });
+
+it('restores automatic review and lets manual review replace it', async () => {
+  const state = workspaceState();
+  const store = new RepositoryPreferences(state);
+  const settings = { model: '', permission: 'workspace-write' } as const;
+  store.setWorkspace([main]);
+
+  await store.save(main.root, {
+    provider: 'codex',
+    settings: { ...settings, approvalsReviewer: 'auto_review' },
+  });
+
+  const reopened = new RepositoryPreferences(state);
+  reopened.setWorkspace([main]);
+  expect(reopened.snapshot()[0].settings.approvalsReviewer).toBe('auto_review');
+
+  await reopened.save(main.root, { provider: 'codex', settings });
+  expect(reopened.snapshot()[0].settings).toEqual(settings);
+});
