@@ -12,6 +12,7 @@ import {
   CodexTurnStatus,
 } from './codex.protocol.js';
 import { PermissionMode } from '../domain/session.constants.js';
+import type { ModelOption } from '../domain/session.js';
 import { AgentEventType } from '../ports/agent.js';
 
 type ThreadListener = { request: Run; events: EventEmitter };
@@ -180,24 +181,48 @@ export class Codex implements Agent {
     return options;
   }
 
-  async models(): Promise<string[]> {
+  private async configuredModel(root: string) {
+    try {
+      const { config } = await this.rpc(CodexMethod.ConfigRead, {
+        cwd: root,
+        includeLayers: false,
+      });
+      return config?.model;
+    } catch {
+      // Older servers may only supply the catalog default.
+      return undefined;
+    }
+  }
+
+  async models(root: string): Promise<ModelOption[]> {
     await (this.ready ??= this.connect());
-    const modelNames: string[] = [];
+
+    const configuredModel = await this.configuredModel(root);
+    const models: ModelOption[] = [];
     let cursor: string | undefined;
 
     do {
       const page = await this.rpc(CodexMethod.ModelList, { cursor });
-      for (const model of page.data ?? []) modelNames.push(model.id);
+      for (const model of page.data ?? []) {
+        models.push({
+          id: model.id,
+          efforts: (model.supportedReasoningEfforts ?? []).map(
+            ({ reasoningEffort }) => reasoningEffort,
+          ),
+          isDefault: configuredModel ? model.id === configuredModel : Boolean(model.isDefault),
+        });
+      }
       cursor = page.nextCursor;
     } while (cursor);
 
-    return modelNames;
+    return models;
   }
 
   private createTurnOptions(request: Run) {
     const { model, permission } = request.settings;
     const options: Record<string, unknown> = {};
     if (model) options.model = model;
+    if (request.settings.effort) options.effort = request.settings.effort;
 
     if (permission !== PermissionMode.Default) {
       options.approvalPolicy = getApprovalPolicy(permission);

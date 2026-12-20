@@ -59,6 +59,7 @@ it('persists drafts, scopes roots, invalidates approvals and rejects stale saves
   try {
     const task = createTestTask();
     const [conversation] = task.conversations;
+    conversation.settings.effort = 'medium';
     conversation.status = 'waiting';
     conversation.approvals.push({ id: '1', title: 'edit', detail: 'file' });
 
@@ -70,6 +71,7 @@ it('persists drafts, scopes roots, invalidates approvals and rejects stale saves
 
     expect(restoredTask.conversations[0]).toMatchObject({
       status: 'interrupted',
+      settings: { effort: 'medium' },
       approvals: [],
       draft: conversation.draft,
     });

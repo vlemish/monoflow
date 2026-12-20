@@ -3,6 +3,7 @@ export const CodexMethod = {
   Initialized: 'initialized',
   AccountRead: 'account/read',
   ModelList: 'model/list',
+  ConfigRead: 'config/read',
   ThreadResume: 'thread/resume',
   ThreadStart: 'thread/start',
   TurnStart: 'turn/start',
@@ -42,11 +43,16 @@ export const CodexApprovalDecision = {
 } as const;
 
 export interface CodexRpcResult {
-  data?: { id: string }[];
+  data?: Array<{
+    id: string;
+    isDefault?: boolean;
+    supportedReasoningEfforts?: Array<{ reasoningEffort: string }>;
+  }>;
   nextCursor?: string;
   thread?: { id: string };
   turn?: { id: string };
   account?: { type: string };
+  config?: { model?: string | null };
 }
 
 export interface CodexThreadItem {

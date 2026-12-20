@@ -6,7 +6,10 @@ import { expect, it, vi } from 'vitest';
 import { Codex } from './codex.js';
 import type { AgentEvent } from '../ports/agent.js';
 
-function createAppServer() {
+function createAppServer(
+  onTurn: (options: unknown) => void = () => {},
+  configuredModel = 'custom',
+) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
   const send = (value: unknown) => stdout.write(JSON.stringify(value) + '\n');
@@ -14,12 +17,25 @@ function createAppServer() {
     const { id, method, params, result } = JSON.parse(line);
     if (method === 'initialized') return;
     if (method === 'account/read') return send({ id, result: { account: { type: 'chatgpt' } } });
+    if (method === 'config/read') {
+      if (!configuredModel) return send({ id, error: { message: 'Unsupported' } });
+      return send({ id, result: { config: { model: configuredModel } } });
+    }
+    if (method === 'model/list') {
+      const data = [
+        { id: 'other', isDefault: true },
+        { id: 'custom', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] },
+      ];
+      return send({ id, result: { data } });
+    }
+    if (method === 'thread/start') return send({ id, result: { thread: { id: 'a' } } });
     if (method === 'thread/resume') {
       if (params.sandbox || params.model || params.approvalPolicy)
         return send({ id, error: { message: 'Unexpected override' } });
       return send({ id, result: { thread: { id: params.threadId } } });
     }
     if (method === 'turn/start') {
+      onTurn(params);
       const threadId = params.threadId;
       send({ id, result: { turn: { id: 't' } } });
       send({ method: 'item/agentMessage/delta', params: { threadId, delta: threadId } });
@@ -94,5 +110,53 @@ it('routes concurrent deltas and approval responses by resumed thread', async ()
     });
   } finally {
     codexAgent.dispose();
+  }
+});
+
+it('uses the configured model before the catalog default and preserves advertised effort levels', async () => {
+  const agent = new Codex('test', () => createAppServer());
+  const legacy = new Codex('test', () => createAppServer(undefined, ''));
+
+  try {
+    expect(await agent.models('/repo')).toEqual([
+      { id: 'other', isDefault: false, efforts: [] },
+      { id: 'custom', isDefault: true, efforts: ['high'] },
+    ]);
+    expect((await legacy.models('/repo')).filter((model) => model.isDefault)).toEqual([
+      { id: 'other', isDefault: true, efforts: [] },
+    ]);
+  } finally {
+    agent.dispose();
+    legacy.dispose();
+  }
+});
+
+it('applies explicit effort on new and resumed turns and omits it for Default', async () => {
+  const onTurn = vi.fn();
+  const agent = new Codex('test', () => createAppServer(onTurn));
+
+  try {
+    for (const [sessionId, effort] of [
+      [undefined, 'high'],
+      ['a', 'medium'],
+      ['a', undefined],
+    ]) {
+      const stream = agent.run({
+        id: 'a',
+        root: '/repo',
+        prompt: 'test',
+        sessionId,
+        settings: { model: '', permission: 'default', effort },
+        signal: new AbortController().signal,
+        approve: async () => true,
+      });
+      for await (const event of stream) expect(event.type).toBeTruthy();
+    }
+
+    expect(onTurn.mock.calls[0][0].effort).toBe('high');
+    expect(onTurn.mock.calls[1][0].effort).toBe('medium');
+    expect(onTurn.mock.calls[2][0]).not.toHaveProperty('effort');
+  } finally {
+    agent.dispose();
   }
 });
