@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import {
   WebviewMessageSchema,
   type ExtensionMessage,
@@ -15,6 +15,7 @@ import { resolveCodexExecutable } from './adapters/codexExecutable.js';
 import { Execution } from './features/execution.js';
 import { newTask, newConversation, recover } from './features/tasks.js';
 import type { Task } from './domain/session.js';
+import { workspaceChildren } from './presentation/workspaceTree.js';
 import { WorkspaceContext } from './presentation/context.js';
 
 interface View {
@@ -172,6 +173,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (!repositories.includes(message.root)) throw Error('Choose an available repository.');
         const task = newTask(message);
         tasks.set(task.id, task);
+        change.fire(undefined);
         openTask(task, task.conversations[0].id);
         return execution.start(task, task.conversations[0]);
       }
@@ -276,7 +278,14 @@ export async function activate(context: vscode.ExtensionContext) {
     panel.webview.html = renderHtml(panel.webview, context.extensionUri);
   }
   const change = new vscode.EventEmitter<vscode.TreeItem | undefined>();
-  const tree = createWorkspaceTree(() => repositories, change);
+  const tree = vscode.window.createTreeView<vscode.TreeItem>('monoflow.tasks', {
+    treeDataProvider: {
+      onDidChangeTreeData: change.event,
+      getTreeItem: (item) => item,
+      getChildren: (parent) => workspaceChildren(parent, repositories, [...tasks.values()]),
+    },
+  });
+
   let pendingRefresh = Promise.resolve();
 
   async function refreshRepositories() {
@@ -308,6 +317,10 @@ export async function activate(context: vscode.ExtensionContext) {
         typeof root === 'string' && repositories.includes(root) ? root : undefined,
       ),
     ),
+    vscode.commands.registerCommand('monoflow.openTask', (taskId: string) => {
+      const task = getTask(taskId);
+      openTask(task, views.get(taskId)?.id ?? task.conversations[0].id);
+    }),
     vscode.commands.registerCommand('monoflow.refreshRepositories', scheduleRefresh),
     vscode.workspace.onDidChangeWorkspaceFolders(scheduleRefresh),
   );
@@ -346,45 +359,4 @@ function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
 
 function getWorkspaceRoots(): string[] {
   return vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? [];
-}
-
-function createWorkspaceTree(
-  roots: () => string[],
-  change: vscode.EventEmitter<vscode.TreeItem | undefined>,
-): vscode.TreeView<vscode.TreeItem> {
-  return vscode.window.createTreeView('monoflow.tasks', {
-    treeDataProvider: {
-      onDidChangeTreeData: change.event,
-      getTreeItem: (treeItem) => treeItem,
-      getChildren: (parent) => {
-        if (!parent) return createWorkspaceTreeItems();
-        return createRepositoryTreeItems(roots());
-      },
-    },
-  });
-}
-
-function createWorkspaceTreeItems(): vscode.TreeItem[] {
-  const workspaceItem = new vscode.TreeItem('Workspace');
-  workspaceItem.iconPath = new vscode.ThemeIcon('home');
-  workspaceItem.command = { command: 'monoflow.openPanel', title: 'Open workspace' };
-
-  return [
-    workspaceItem,
-    new vscode.TreeItem('Repositories', vscode.TreeItemCollapsibleState.Expanded),
-  ];
-}
-
-function createRepositoryTreeItems(roots: string[]): vscode.TreeItem[] {
-  return roots.map((root) => {
-    const repositoryItem = new vscode.TreeItem(basename(root));
-    repositoryItem.tooltip = root;
-    repositoryItem.iconPath = new vscode.ThemeIcon('repo');
-    repositoryItem.command = {
-      command: 'monoflow.openPanel',
-      title: 'Open folder',
-      arguments: [root],
-    };
-    return repositoryItem;
-  });
 }

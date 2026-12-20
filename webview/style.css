@@ -179,25 +179,113 @@ label,
   gap: 12px;
   flex: none;
 }
+#app:has(.chat) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
 .chat {
-  height: 100vh;
-  gap: 12px;
-  padding-block: 16px;
-}
-.transcript {
   flex: 1;
+  min-height: 0;
+  padding: 12px clamp(12px, 3vw, 28px);
+  gap: 8px;
   overflow: auto;
-  min-height: 60px;
-  padding-right: 8px;
 }
-article {
-  padding: 12px 0;
-  overflow-wrap: anywhere;
+.chat header,
+.chat > .row {
+  gap: 8px;
+  flex: none;
 }
-article.user {
+.chat h1 {
+  font-size: 1.18rem;
+  margin: 0;
+}
+.chat header > div {
+  max-height: 12vh;
+  overflow: auto;
+}
+.chat .badge {
   background: var(--surface);
-  padding: 12px 16px;
-  border-radius: 10px;
+}
+.chat .form {
+  gap: 6px;
+}
+.chat .form > .row {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.chat .form > .row label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chat .form > .row label > input,
+.chat .form > .row label > select {
+  min-width: 0;
+}
+.chat .form :is(input, select) {
+  flex: 1;
+  padding: 3px 6px;
+  min-height: 28px;
+  color: var(--vscode-input-foreground, inherit);
+}
+.chat .composer {
+  border-radius: 14px;
+}
+.chat textarea {
+  resize: none;
+}
+.chat .actions button:not(.primary) {
+  background: transparent;
+  border-color: transparent;
+}
+.chat .actions button:not(.primary):hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground, var(--line));
+}
+.chat .actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chat .actions button {
+  min-height: 30px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.chat .composer {
+  background: var(--vscode-input-background, var(--surface));
+}
+.chat .composer textarea {
+  color: var(--vscode-input-foreground, var(--vscode-editor-foreground, inherit));
+}
+@media (max-width: 360px) {
+  .chat .actions button {
+    padding-inline: 5px;
+    font-size: 0.9em;
+  }
+}
+@media (max-width: 540px) {
+  .chat .form > .row {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .chat .form > .row label {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    flex: 1 1 120px;
+  }
+}
+@media (max-height: 540px) {
+  .chat {
+    padding-block: 6px;
+  }
+  .chat textarea {
+    height: 36px;
+  }
+  .chat header small {
+    display: none;
+  }
 }
 .plain,
 pre {
@@ -207,22 +295,12 @@ pre {
 pre,
 code {
   font-family: var(--vscode-editor-font-family, monospace);
-  background: var(--vscode-textCodeBlock-background, #16161c);
+  background: var(--vscode-textCodeBlock-background, var(--surface));
 }
 pre {
   padding: 12px;
   max-height: 36vh;
   overflow: auto;
-}
-.hljs-string {
-  color: var(--vscode-charts-orange, #cf9567);
-}
-.hljs-keyword,
-.hljs-number {
-  color: var(--accent);
-}
-.hljs-comment {
-  color: var(--muted);
 }
 .link,
 a {
@@ -238,8 +316,17 @@ details {
   position: relative;
   padding: 8px;
 }
-.composer:focus-within {
+.composer:has(> textarea:focus) {
   border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.composer > textarea:focus-visible {
+  outline: 0;
+  outline-offset: 0;
+}
+.composer > textarea {
+  display: block;
+  margin-bottom: 4px;
 }
 textarea {
   resize: vertical;
@@ -292,15 +379,6 @@ textarea {
   }
   .row {
     gap: 6px;
-  }
-}
-@media (max-height: 540px) {
-  .chat {
-    height: auto;
-    min-height: 100vh;
-  }
-  .transcript {
-    overflow: visible;
   }
 }
 body.vscode-dark {

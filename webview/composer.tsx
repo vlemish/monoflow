@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'preact/hooks';
+import { Icon } from './icon.js';
 import { ExtensionMessageSchema, type WebviewMessage } from '../src/shared/protocol.js';
 import type { Conversation, Task, Provider, Draft, Settings } from '../src/domain/session.js';
 
@@ -206,20 +207,30 @@ export function Composer({
           }}
         />
         <div class="actions">
-          <button onClick={() => post({ type: 'attach', selection: false, root })}>+ File</button>
-          <button onClick={() => post({ type: 'attach', selection: true, root })}>
-            + Selection
+          <button
+            title="Attach file"
+            aria-label="Attach file"
+            onClick={() => post({ type: 'attach', selection: false, root })}
+          >
+            <Icon name="file" /> File
           </button>
-          <button aria-label="Find file" onClick={() => searchFiles('')}>
-            @
+          <button
+            title="Attach selection"
+            aria-label="Attach selection"
+            onClick={() => post({ type: 'attach', selection: true, root })}
+          >
+            <Icon name="selection" /> Selection
+          </button>
+          <button title="Find file" aria-label="Find file" onClick={() => searchFiles('')}>
+            <Icon name="mention" />
           </button>
           {isActive && task && conversation ? (
             <button onClick={() => post({ type: 'stop', taskId: task.id, id: conversation.id })}>
-              Stop
+              <Icon name="stop" /> Stop
             </button>
           ) : (
             <button class="primary" disabled={!draft.text.trim()} onClick={send}>
-              {getSubmitLabel(conversation)}
+              <Icon name="send" /> {getSubmitLabel(conversation)}
             </button>
           )}
         </div>
