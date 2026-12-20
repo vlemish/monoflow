@@ -25,7 +25,12 @@ function createExecution(
   agent: Agent,
   save: (task: ReturnType<typeof createTask>) => Promise<void>,
 ) {
-  return new Execution({ claude: agent, codex: agent }, save, () => {});
+  return new Execution(
+    { claude: agent, codex: agent },
+    save,
+    () => {},
+    async () => {},
+  );
 }
 
 it.each([false, true])(
@@ -60,6 +65,7 @@ it.each([false, true])(
         { codex: agent, claude: agent },
         async (task) => database.save(task),
         () => {},
+        async () => {},
         (taskId) => prepareTaskDirectory(folder, taskId),
       );
 

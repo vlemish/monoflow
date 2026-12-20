@@ -49,6 +49,7 @@ export class Execution {
     private agents: Agents,
     private save: (task: Task) => Promise<void>,
     private refresh: () => void,
+    private validateCheckout: (task: Task) => Promise<void>,
     private prepareDirectory?: (taskId: string) => Promise<string>,
   ) {}
 
@@ -114,7 +115,7 @@ export class Execution {
       id: randomUUID(),
       controller: new AbortController(),
       pendingDecisions: new Map(),
-      root: task.root,
+      root: task.git?.worktree ?? task.root,
       conversation,
       lastCheckpoint: Date.now(),
     };
@@ -137,7 +138,8 @@ export class Execution {
 
     const agent = this.agents[conversation.provider];
     const repositoryFree = task.root === NO_REPOSITORY;
-    const root = repositoryFree ? await this.prepareDirectory?.(task.id) : task.root;
+    if (!repositoryFree) await this.validateCheckout(task);
+    const root = repositoryFree ? await this.prepareDirectory?.(task.id) : turn.root;
     if (!root) throw Error('Task directory unavailable.');
     signal.throwIfAborted();
 

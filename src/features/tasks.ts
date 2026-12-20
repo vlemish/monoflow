@@ -32,6 +32,7 @@ export function newTask(input: Extract<ConversationInput, { type: 'create' }>): 
   return {
     id: randomUUID(),
     root: input.root,
+    git: input.git,
     title: input.title.trim() || initialConversation.title,
     references: normalizeReferences(input.references),
     updated: Date.now(),

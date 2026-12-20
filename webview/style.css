@@ -425,3 +425,31 @@ body.vscode-light {
     padding-bottom: 8px;
   }
 }
+
+.git-summary,
+.git-context {
+  flex: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.git-summary > .row,
+.git-context > .row {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: end;
+  gap: 8px;
+}
+.git-summary > .row {
+  align-items: center;
+  color: var(--vscode-descriptionForeground);
+}
+.git-context label {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.git-context select {
+  width: 100%;
+}
+.git-summary .git-context {
+  margin: 10px 0;
+}

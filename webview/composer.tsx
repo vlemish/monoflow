@@ -19,6 +19,7 @@ import type {
   Draft,
   Settings,
   ModelOption,
+  GitContext,
 } from '../src/domain/session.js';
 import { NO_REPOSITORY } from '../src/domain/session.constants.js';
 
@@ -28,6 +29,9 @@ interface Props {
   task?: Task;
   conversation?: Conversation;
   root: string;
+  repository?: string;
+  git?: GitContext;
+  blocked?: boolean;
   post: (message: WebviewMessage) => void;
   title?: string;
   references?: string[];
@@ -46,6 +50,9 @@ export function Composer({
   task,
   conversation,
   root,
+  repository,
+  git,
+  blocked = false,
   post,
   title = '',
   references = [],
@@ -66,6 +73,7 @@ export function Composer({
     preferences.settings.permission === settings.permission;
 
   const reviewerHint = root === NO_REPOSITORY ? undefined : reviewDescription(provider, settings);
+  const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState<string>();
   const [models, setModels] = useState<ModelOption[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
@@ -94,10 +102,12 @@ export function Composer({
 
   useEffect(() => {
     function receive(event: MessageEvent) {
-      if (!['attached', 'files', 'models'].includes(event.data?.type)) return;
+      if (!['attached', 'files', 'models', 'created', 'error'].includes(event.data?.type)) return;
       const parsed = ExtensionMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const message = parsed.data;
+      if (message.type === 'created') onCreate?.();
+      if (message.type === 'error') setCreating(false);
       if (message.type === 'models' && message.provider === provider && message.root === root)
         setModels(message.models);
       if (message.type === 'attached' && message.root === root)
@@ -111,26 +121,22 @@ export function Composer({
 
   useEffect(() => {
     setModels([]);
-    post({ type: 'models', root, provider });
-  }, [root, provider]);
+    if (root && !blocked) post({ type: 'models', root, provider });
+  }, [root, provider, blocked]);
 
   function searchFiles(queryValue?: string) {
-    if (root === NO_REPOSITORY) {
-      setQuery(undefined);
-      setPaths([]);
-      return;
-    }
+    if (blocked || !root || root === NO_REPOSITORY) queryValue = undefined;
     setQuery(queryValue);
     setPaths([]);
     if (queryValue !== undefined) post({ type: 'files', root, query: queryValue });
   }
 
   function send() {
-    if (isActive || !draft.text.trim()) return;
+    if (creating || isActive || blocked || !draft.text.trim()) return;
     const payload = { draft, settings, provider };
     if (!task) {
-      post({ type: 'create', title, references, root, ...payload });
-      onCreate?.();
+      setCreating(true);
+      post({ type: 'create', title, references, root: repository ?? root, git, ...payload });
     } else if (!conversation) post({ type: 'add', taskId: task.id, ...payload });
     else {
       post({ type: 'send', taskId: task.id, id: conversation.id, draft, settings });
@@ -250,7 +256,9 @@ export function Composer({
           <button
             disabled={matchesDefaults}
             title="Use this agent, model, effort and permission mode for new conversations in this repository and its worktrees"
-            onClick={() => post({ type: 'savePreferences', root, provider, settings })}
+            onClick={() =>
+              post({ type: 'savePreferences', root: repository ?? root, provider, settings })
+            }
           >
             {matchesDefaults ? 'Repository defaults saved' : 'Save as repository defaults'}
           </button>
@@ -317,6 +325,7 @@ export function Composer({
         />
         <div class="actions">
           <button
+            disabled={!root || blocked}
             title="Attach file"
             aria-label="Attach file"
             onClick={() => post({ type: 'attach', selection: false, root })}
@@ -324,6 +333,7 @@ export function Composer({
             <Icon name="file" /> File
           </button>
           <button
+            disabled={!root || blocked}
             title="Attach selection"
             aria-label="Attach selection"
             onClick={() => post({ type: 'attach', selection: true, root })}
@@ -331,7 +341,12 @@ export function Composer({
             <Icon name="selection" /> Selection
           </button>
           {root !== NO_REPOSITORY && (
-            <button title="Find file" aria-label="Find file" onClick={() => searchFiles('')}>
+            <button
+              disabled={!root || blocked}
+              title="Find file"
+              aria-label="Find file"
+              onClick={() => searchFiles('')}
+            >
               <Icon name="mention" />
             </button>
           )}
@@ -340,8 +355,15 @@ export function Composer({
               <Icon name="stop" /> Stop
             </button>
           ) : (
-            <button class="primary" disabled={!draft.text.trim()} onClick={send}>
-              <Icon name="send" /> {getSubmitLabel(conversation)}
+            <button
+              class="primary"
+              disabled={creating || blocked || !draft.text.trim()}
+              onClick={send}
+            >
+              <Icon name="send" />{' '}
+              {!task && git && !git.worktree
+                ? 'Create for inspection'
+                : getSubmitLabel(conversation)}
             </button>
           )}
         </div>

@@ -6,6 +6,10 @@ verified: 2026-12-20
 sources:
   - src/tasks.ts
   - src/features/tasks.ts
+  - src/features/taskGit.ts
+  - src/adapters/gitContext.ts
+  - src/shared/gitWarning.ts
+  - webview/git.tsx
   - src/presentation/taskFilters.ts
   - src/presentation/workspaceTree.ts
   - webview/main.tsx
@@ -20,6 +24,12 @@ sources:
 Choose **New task** in Workspace or run **Monoflow: New Task**. The plus action on a repository or worktree preselects its directory. Check the directory before starting the [direct session](direct_sessions.md). A blank name uses up to 70 characters from the first line of the trimmed prompt.
 
 Search matches part of a task name regardless of case. Combine it with a repository, archive state, conversation status and provider. Status and provider must match the same conversation. Each result opens that conversation. Reset shows active tasks across all repositories.
+
+## Git context
+
+Choose a local branch, comparison base and optional existing worktree. The form starts with the current branch. The base defaults to the target of origin/HEAD when available, then main, master, the current branch or the first available base. A branch’s upstream does not control the comparison base.
+
+Choose **Inspection only** to save a task with its first prompt as a draft. No provider starts. The task header shows the saved association even after a checkout changes. **Refresh** checks availability. **Change Git context** lets you select a different branch, base or matching worktree while the task is active and conversations are stopped. Saving the change never sends a draft or switches branches.
 
 ## Rename, archive and restore
 

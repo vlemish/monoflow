@@ -17,7 +17,9 @@ import { Codex } from './adapters/codex.js';
 import { resolveCodexExecutable } from './adapters/codexExecutable.js';
 import { Execution } from './features/execution.js';
 import { newTask, newConversation, recover, updateTask } from './features/tasks.js';
-import type { Task } from './domain/session.js';
+import { readGitOptions, validateGitContext } from './adapters/gitContext.js';
+import { checkSelection, withGitContext } from './features/taskGit.js';
+import type { GitContext, Task } from './domain/session.js';
 import { workspaceChildren } from './presentation/workspaceTree.js';
 import { WorkspaceContext } from './presentation/context.js';
 
@@ -40,7 +42,16 @@ export async function activate(context: vscode.ExtensionContext) {
   let repositories: string[] = [];
   let taskRoots = new Set<string>();
   const views = new Map<string, View>();
-  const files = new WorkspaceContext((root) => taskRoots.has(root));
+  const linkedRoots = new Map<string, string[]>();
+
+  function availableDirectory(root: string) {
+    return (
+      taskRoots.has(root) ||
+      repositories.some((repository) => linkedRoots.get(repository)?.includes(root))
+    );
+  }
+
+  const files = new WorkspaceContext(availableDirectory);
   const config = vscode.workspace.getConfiguration('monoflow');
   await mkdir(context.globalStorageUri.fsPath, { recursive: true });
   const database = storage(join(context.globalStorageUri.fsPath, 'sessions.sqlite'));
@@ -52,12 +63,19 @@ export async function activate(context: vscode.ExtensionContext) {
     const roots = discovered.map(({ root }) => root);
     // Keep tasks created against a parent folder before repository discovery accessible.
     const availableRoots = new Set([NO_REPOSITORY, ...folders, ...roots]);
-    const loadedRoots = new Set([...tasks.values()].map((task) => task.root));
-    const missingRoots = [...availableRoots].filter((root) => !loadedRoots.has(root));
+    const catalogRoots = new Set([
+      ...availableRoots,
+      ...discovered.map(({ repositoryRoot }) => repositoryRoot),
+    ]);
+    const loadedRoots = new Set(
+      [...tasks.values()].map((task) => task.git?.repositoryRoot ?? task.root),
+    );
+    const missingRoots = [...catalogRoots].filter((root) => !loadedRoots.has(root));
 
     const restoredTasks = await database.list(missingRoots);
     for (const task of restoredTasks) tasks.set(task.id, recover(task));
 
+    linkedRoots.clear();
     preferences.setWorkspace(discovered);
     repositories = roots;
     taskRoots = availableRoots;
@@ -101,9 +119,40 @@ export async function activate(context: vscode.ExtensionContext) {
     claude: new Claude(config.get('claudeExecutable', 'claude')),
     codex: new Codex(codexExecutable),
   };
+  function visibleRoot(task: Task) {
+    if (taskRoots.has(task.root)) return task.root;
+    if (!task.git) return undefined;
+    return repositories.find(
+      (root) => preferences.repositoryRoot(root) === task.git?.repositoryRoot,
+    );
+  }
+
+  async function gitOptions(root: string) {
+    if (!repositories.includes(root)) throw Error('Choose an available repository.');
+
+    const options = await readGitOptions(root);
+    if (repositories.includes(root))
+      linkedRoots.set(
+        root,
+        options.worktrees.map(({ path }) => path),
+      );
+    return options;
+  }
+
   const prepareDirectory = (taskId?: string) =>
     prepareTaskDirectory(context.globalStorageUri.fsPath, taskId);
-  const execution = new Execution(agents, save, refresh, prepareDirectory);
+  const execution = new Execution(
+    agents,
+    save,
+    refresh,
+    async (task) => {
+      const root = visibleRoot(task);
+      if (!root || !task.git?.worktree)
+        throw Error('Choose a Git worktree before running this task.');
+      await validateGitContext(root, task.git);
+    },
+    prepareDirectory,
+  );
   close = async () => {
     clearTimeout(timer);
     await execution.dispose();
@@ -119,7 +168,7 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   function snapshot(key: string, view: View) {
     const list = [...tasks.values()]
-      .filter((task) => taskRoots.has(task.root) && (!key || task.id === key))
+      .filter((task) => visibleRoot(task) && (!key || task.id === key))
       .sort((firstTask, secondTask) => secondTask.updated - firstTask.updated);
     const payload: ExtensionMessage = {
       type: 'snapshot',
@@ -137,6 +186,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const visibleConversationId = selectedConversationId ?? task.conversations[0].id;
     return {
       ...task,
+      root: visibleRoot(task) ?? task.root,
       conversations: task.conversations.map((conversation) =>
         shouldIncludeConversationDetails(taskId, visibleConversationId, conversation.id)
           ? conversation
@@ -159,8 +209,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   function getTask(id: string) {
     const task = tasks.get(id);
-    if (!task || !taskRoots.has(task.root))
-      throw Error('Reopen the workspace folder for this task.');
+    if (!task || !visibleRoot(task)) throw Error('Reopen the workspace folder for this task.');
     return task;
   }
 
@@ -188,9 +237,29 @@ export async function activate(context: vscode.ExtensionContext) {
     }
   }
 
+  async function changeGit(taskId: string, git: GitContext) {
+    const task = getTask(taskId);
+    if (pendingChanges.has(taskId)) throw Error('A task change is already in progress.');
+
+    pendingChanges.add(taskId);
+    try {
+      const options = await gitOptions(visibleRoot(task) ?? task.root);
+      checkSelection(git, options);
+      await persistChange(task, withGitContext(task, git));
+    } finally {
+      pendingChanges.delete(taskId);
+    }
+  }
+
   async function persistChange(task: Task, next: Task) {
-    const previous = { title: task.title, archived: task.archived, updated: task.updated };
+    const previous = {
+      git: task.git,
+      title: task.title,
+      archived: task.archived,
+      updated: task.updated,
+    };
     // Active turns and queued drafts hold this task by reference.
+    task.git = next.git;
     task.title = next.title;
     task.archived = next.archived;
     const pendingDraft = drafts.has(task.id);
@@ -219,6 +288,27 @@ export async function activate(context: vscode.ExtensionContext) {
     reply: (message: ExtensionMessage) => void,
   ) {
     switch (message.type) {
+      case 'gitOptions': {
+        const root = message.root;
+        try {
+          return reply({ type: 'gitOptions', options: await gitOptions(root) });
+        } catch (error) {
+          linkedRoots.delete(root);
+          return reply({
+            type: 'gitOptions',
+            options: {
+              root,
+              repositoryRoot: root,
+              branches: [],
+              bases: [],
+              worktrees: [],
+              error: error instanceof Error ? error.message : String(error),
+            },
+          });
+        }
+      }
+      case 'changeGit':
+        return changeGit(message.taskId, message.git);
       case 'savePreferences': {
         const { root, provider, settings } = message;
         await preferences.save(root, { provider, settings });
@@ -226,7 +316,7 @@ export async function activate(context: vscode.ExtensionContext) {
         return;
       }
       case 'models': {
-        if (!taskRoots.has(message.root)) throw Error('Choose an open folder.');
+        if (!availableDirectory(message.root)) throw Error('Choose an open folder.');
         const directory = message.root === NO_REPOSITORY ? await prepareDirectory() : message.root;
         const models = await agents[message.provider].models(directory);
         return reply({ type: 'models', provider: message.provider, root: message.root, models });
@@ -244,15 +334,30 @@ export async function activate(context: vscode.ExtensionContext) {
         return openTask(getTask(message.taskId), message.id);
       case 'create': {
         if (!canCreateTask(message.root)) throw Error('Choose an available repository.');
+        if (message.root === NO_REPOSITORY) {
+          if (message.git) throw Error('Choose a repository to use Git.');
+        } else {
+          if (!message.git) throw Error('Select a Git context.');
+          checkSelection(message.git, await gitOptions(message.root));
+        }
+
+        const inspectOnly = message.git && !message.git.worktree;
         const task = newTask(message);
+        if (inspectOnly) await save(task);
         tasks.set(task.id, task);
+        reply({ type: 'created' });
         change.fire(undefined);
         openTask(task, task.conversations[0].id);
-        return execution.start(task, task.conversations[0]);
+        if (!inspectOnly) return execution.start(task, task.conversations[0]);
+        refresh();
+        return;
       }
     }
     const task = getTask(message.taskId);
     if (task.archived) throw Error('Restore this task before editing its conversations.');
+
+    if ((message.type === 'add' || message.type === 'send') && pendingChanges.has(task.id))
+      throw Error('Wait for the task change to finish.');
 
     if (message.type === 'add') {
       const conversation = newConversation(message);
@@ -348,8 +453,11 @@ export async function activate(context: vscode.ExtensionContext) {
       onDidChangeTreeData: change.event,
       getTreeItem: (item) => item,
       getChildren: (parent) =>
-        workspaceChildren(parent, repositories, [...tasks.values()], (root) =>
-          preferences.repositoryRoot(root),
+        workspaceChildren(
+          parent,
+          repositories,
+          [...tasks.values()].map((task) => ({ ...task, root: visibleRoot(task) ?? task.root })),
+          (root) => preferences.repositoryRoot(root),
         ),
     },
   });

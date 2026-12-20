@@ -17,9 +17,9 @@ interface TranscriptProps {
 
 export function TranscriptMessages({ task, conversation, post }: TranscriptProps) {
   const entries = groupTranscriptEntries(conversation.entries);
-  const hasRepository = task.root !== NO_REPOSITORY;
+  const hasRepository = task.root !== NO_REPOSITORY && !!task.git?.worktree;
   function openFile(path: string, line?: number) {
-    if (hasRepository) post({ type: 'file', path, line, root: task.root });
+    if (hasRepository) post({ type: 'file', path, line, root: task.git?.worktree ?? '' });
   }
 
   return (

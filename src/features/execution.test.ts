@@ -34,6 +34,7 @@ it('isolates approvals, interrupts and drafts for simultaneous turns', async () 
     { claude: agent, codex: agent },
     async () => {},
     () => {},
+    async () => {},
   );
 
   const firstRun = execution.start(task, firstConversation);
@@ -76,6 +77,7 @@ it('coalesces adjacent deltas, separates tool output, and saves the session id',
       savedSessionIds.push(savedTask.conversations[0].sessionId);
     },
     () => {},
+    async () => {},
   );
 
   await execution.start(task, conversation);
@@ -106,6 +108,7 @@ it('keeps failed prompt for retry', async () => {
     { claude: agent, codex: agent },
     async () => {},
     () => {},
+    async () => {},
   );
   const [conversation] = task.conversations;
 
@@ -113,4 +116,39 @@ it('keeps failed prompt for retry', async () => {
 
   expect(conversation.status).toBe('failed');
   expect(conversation.draft.text).toBe('Hello');
+});
+
+it('uses the selected worktree and rechecks it before resuming a provider session', async () => {
+  const git = { repositoryRoot: '/repo', branch: 'feature', base: 'main', worktree: '/linked' };
+  const task = newTask({ ...taskStartOptions, git });
+  const [conversation] = task.conversations;
+  const directories: string[] = [];
+  const agent: Agent = {
+    async *run(request) {
+      directories.push(request.root);
+      yield { type: AgentEventType.Session, id: 'native-session' };
+    },
+    dispose() {},
+  };
+  const validate = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(Error('Wrong branch'));
+  const execution = new Execution(
+    { claude: agent, codex: agent },
+    async () => {},
+    () => {},
+    validate,
+  );
+
+  await execution.start(task, conversation);
+  conversation.draft = { text: 'Continue', attachments: [] };
+  await execution.start(task, conversation);
+
+  expect(validate).toHaveBeenCalledTimes(2);
+  expect(directories).toEqual(['/linked']);
+  expect(conversation.sessionId).toBe('native-session');
+  expect(conversation.status).toBe('failed');
+  expect(conversation.draft.text).toBe('Continue');
+  expect(conversation.entries.at(-1)?.text).toBe('Wrong branch');
 });

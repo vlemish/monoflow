@@ -1,5 +1,26 @@
 import * as z from 'zod/mini';
-import { attachment, draft, modelOption, provider, settings, task } from '../domain/session.js';
+import {
+  attachment,
+  draft,
+  gitContext,
+  modelOption,
+  provider,
+  settings,
+  task,
+} from '../domain/session.js';
+
+const gitOptions = z.strictObject({
+  root: z.string(),
+  repositoryRoot: z.string(),
+  branches: z.array(z.string()),
+  bases: z.array(z.string()),
+  current: z.optional(z.string()),
+  defaultBase: z.optional(z.string()),
+  worktrees: z.array(z.strictObject({ path: z.string(), branch: z.string() })),
+  error: z.optional(z.string()),
+});
+
+export type GitOptions = z.infer<typeof gitOptions>;
 
 const version = z.literal(1);
 
@@ -12,12 +33,15 @@ const repositoryPreferences = z.strictObject({ root: z.string(), provider, setti
 export type RepositoryPreferences = z.infer<typeof repositoryPreferences>;
 
 export const WebviewMessageSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('gitOptions'), root: z.string() }),
+  z.strictObject({ type: z.literal('changeGit'), taskId: z.string(), git: gitContext }),
   z.strictObject({ type: z.literal('models'), provider, root: z.string() }),
   z.strictObject({ type: z.literal('savePreferences'), root: z.string(), provider, settings }),
   z.strictObject({ type: z.literal('ready'), version }),
   z.strictObject({ type: z.literal('connected'), version }),
   z.strictObject({
     type: z.literal('create'),
+    git: z.optional(gitContext),
     root: z.string(),
     title: z.string(),
     references: z.array(z.string()),
@@ -50,11 +74,16 @@ export const WebviewMessageSchema = z.discriminatedUnion('type', [
 
 export const ExtensionMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({
+    type: z.literal('gitOptions'),
+    options: gitOptions,
+  }),
+  z.strictObject({
     type: z.literal('models'),
     provider,
     root: z.string(),
     models: z.array(modelOption),
   }),
+  z.strictObject({ type: z.literal('created') }),
   z.strictObject({ type: z.literal('acknowledge'), version }),
   z.strictObject({
     type: z.literal('snapshot'),
