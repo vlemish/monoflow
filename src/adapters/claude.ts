@@ -1,4 +1,5 @@
 import { query, type Options, type Query, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ModelOption } from '../domain/session.js';
 import { PermissionMode } from '../domain/session.constants.js';
 import type { Agent, AgentEvent, Run } from '../ports/agent.js';
 import { AgentEventType } from '../ports/agent.js';
@@ -22,7 +23,7 @@ export class Claude implements Agent {
 
   constructor(private readonly executable: string) {}
 
-  async models(root: string) {
+  async models(root: string): Promise<ModelOption[]> {
     let release!: () => void;
     const done = new Promise<void>((resolve) => {
       release = resolve;
@@ -50,7 +51,11 @@ export class Claude implements Agent {
     this.activeStreams.add(stream);
     const timeout = setTimeout(() => stream.close(), 30000);
     try {
-      return (await stream.supportedModels()).map((model) => model.value);
+      return (await stream.supportedModels()).map((model) => ({
+        id: model.value,
+        efforts: model.supportsEffort !== false ? (model.supportedEffortLevels ?? []) : [],
+        isDefault: model.value === 'default',
+      }));
     } finally {
       clearTimeout(timeout);
       release();
@@ -97,6 +102,7 @@ export class Claude implements Agent {
   }
 
   private createOptions(request: Run): Options {
+    const effort = this.requestedEffort(request);
     const readOnly = request.settings.permission === PermissionMode.ReadOnly;
     const useProviderDefaultPermissions = request.settings.permission === PermissionMode.Default;
     let permissionMode: Options['permissionMode'];
@@ -112,9 +118,22 @@ export class Claude implements Agent {
       ...(readOnly ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
       ...(!useProviderDefaultPermissions && permissionMode ? { permissionMode } : {}),
       ...(request.settings.model ? { model: request.settings.model } : {}),
+      ...(effort ? { effort } : {}),
       includePartialMessages: true,
       canUseTool: (toolName, input) => this.approveTool(request, readOnly, toolName, input),
     };
+  }
+
+  private requestedEffort(request: Run): Options['effort'] {
+    const effort = request.settings.effort;
+    if (!effort) return undefined;
+
+    const validEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+    if (!validEfforts.includes(effort)) {
+      throw new Error(`Unsupported Claude effort: ${effort}`);
+    }
+
+    return effort as NonNullable<Options['effort']>;
   }
 
   private async approveTool(

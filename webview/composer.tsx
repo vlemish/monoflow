@@ -1,6 +1,13 @@
 import { useState, useEffect } from 'preact/hooks';
 import { ExtensionMessageSchema, type WebviewMessage } from '../src/shared/protocol.js';
-import type { Conversation, Task, Provider, Draft, Settings } from '../src/domain/session.js';
+import type {
+  Conversation,
+  Task,
+  Provider,
+  Draft,
+  Settings,
+  ModelOption,
+} from '../src/domain/session.js';
 import { Icon } from './icon.js';
 
 interface Props {
@@ -24,6 +31,18 @@ function getPermissionLabel(provider: Provider): string {
   return 'Workspace write';
 }
 
+function availableEfforts(models: ModelOption[], modelId: string) {
+  const selectedModel = models.find((model) => (modelId ? model.id === modelId : model.isDefault));
+
+  return selectedModel?.efforts ?? [];
+}
+
+function effortLabel(value: string) {
+  if (value === 'xhigh') return 'Extra high';
+
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
 export function Composer({
   task,
   conversation,
@@ -39,9 +58,11 @@ export function Composer({
     conversation?.settings ?? { model: '', permission: 'default' },
   );
   const [query, setQuery] = useState<string>();
-  const [models, setModels] = useState<string[]>([]);
+  const [models, setModels] = useState<ModelOption[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
   const isActive = conversation?.status === 'waiting' || conversation?.status === 'running';
+  const effortOptions = availableEfforts(models, settings.model);
+
   function updateDraft(nextDraft: Draft, nextSettings = settings) {
     setDraft(nextDraft);
     setSettings(nextSettings);
@@ -55,16 +76,19 @@ export function Composer({
       });
     }
   }
+
   useEffect(() => {
     if (conversation?.status === 'failed' && !draft.text) setDraft(conversation.draft);
   }, [conversation?.status]);
+
   useEffect(() => {
     function receive(event: MessageEvent) {
       if (!['attached', 'files', 'models'].includes(event.data?.type)) return;
       const parsed = ExtensionMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const message = parsed.data;
-      if (message.type === 'models' && message.provider === provider) setModels(message.models);
+      if (message.type === 'models' && message.provider === provider && message.root === root)
+        setModels(message.models);
       if (message.type === 'attached' && message.root === root)
         updateDraft({ ...draft, attachments: [...draft.attachments, message.attachment] });
       if (message.type === 'files' && message.root === root && message.query === query)
@@ -72,12 +96,19 @@ export function Composer({
     }
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  });
+  }, [provider, root, query, draft, task, conversation, settings]);
+
+  useEffect(() => {
+    setModels([]);
+    post({ type: 'models', root, provider });
+  }, [root, provider]);
+
   function searchFiles(queryValue?: string) {
     setQuery(queryValue);
     setPaths([]);
     if (queryValue !== undefined) post({ type: 'files', root, query: queryValue });
   }
+
   function send() {
     if (isActive || !draft.text.trim()) return;
     const payload = { draft, settings, provider };
@@ -99,8 +130,8 @@ export function Composer({
           <select
             value={provider}
             onChange={(event) => {
-              setModels([]);
-              setProvider(event.currentTarget.value as Provider);
+              const nextProvider = event.currentTarget.value as Provider;
+              setProvider(nextProvider);
               setSettings({ model: '', permission: 'default' });
             }}
           >
@@ -115,20 +146,51 @@ export function Composer({
           <input
             disabled={isActive}
             list="available-models"
-            onFocus={() => {
-              if (!models.length) post({ type: 'models', root, provider });
-            }}
             value={settings.model}
             placeholder="Default"
-            onInput={(event) =>
-              updateDraft(draft, { ...settings, model: event.currentTarget.value })
-            }
+            onInput={(event) => {
+              const model = event.currentTarget.value;
+              const supported = availableEfforts(models, model);
+              const effort = supported.includes(settings.effort ?? '')
+                ? settings.effort
+                : undefined;
+              updateDraft(draft, { ...settings, model, effort });
+            }}
           />
           <datalist id="available-models">
             {models.map((model) => (
-              <option value={model} />
+              <option value={model.id}>
+                {model.id}
+                {model.isDefault ? ' · Default' : ''}
+              </option>
             ))}
           </datalist>
+        </label>
+        <label>
+          Effort
+          <select
+            aria-label="Effort"
+            title={
+              effortOptions.length
+                ? 'Reasoning effort'
+                : 'No effort levels available for this model'
+            }
+            disabled={isActive || (!effortOptions.length && !settings.effort)}
+            value={settings.effort ?? ''}
+            onChange={(event) =>
+              updateDraft(draft, { ...settings, effort: event.currentTarget.value || undefined })
+            }
+          >
+            <option value="">Default</option>
+            {settings.effort && !effortOptions.includes(settings.effort) && (
+              <option value={settings.effort} disabled>
+                {effortLabel(settings.effort)}
+              </option>
+            )}
+            {effortOptions.map((effort) => (
+              <option value={effort}>{effortLabel(effort)}</option>
+            ))}
+          </select>
         </label>
         <label>
           Permissions
