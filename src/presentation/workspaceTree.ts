@@ -1,0 +1,67 @@
+import { basename } from 'node:path';
+import * as vscode from 'vscode';
+import type { Task } from '../domain/session.js';
+
+type SidebarTask = Pick<Task, 'id' | 'root' | 'title' | 'updated'>;
+
+export function workspaceChildren(
+  parent: vscode.TreeItem | undefined,
+  roots: string[],
+  tasks: SidebarTask[],
+) {
+  if (!parent) return createWorkspaceTreeItems();
+  if (parent.id === 'repositories') return createRepositoryTreeItems(roots, tasks);
+
+  const root = parent.resourceUri?.fsPath;
+  if (!root || !roots.includes(root)) return [];
+
+  return createTaskTreeItems(root, tasks);
+}
+
+function createWorkspaceTreeItems(): vscode.TreeItem[] {
+  const workspaceItem = new vscode.TreeItem('Workspace');
+  workspaceItem.iconPath = new vscode.ThemeIcon('home');
+  workspaceItem.command = { command: 'monoflow.openPanel', title: 'Open workspace' };
+
+  const repositories = new vscode.TreeItem(
+    'Repositories',
+    vscode.TreeItemCollapsibleState.Expanded,
+  );
+  repositories.id = 'repositories';
+
+  return [workspaceItem, repositories];
+}
+
+function createRepositoryTreeItems(roots: string[], tasks: SidebarTask[]): vscode.TreeItem[] {
+  return roots.map((root) => {
+    const hasTasks = tasks.some((task) => task.root === root);
+    const repositoryItem = new vscode.TreeItem(
+      basename(root),
+      hasTasks ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None,
+    );
+    repositoryItem.id = 'repository:' + root;
+    repositoryItem.resourceUri = vscode.Uri.file(root);
+    repositoryItem.tooltip = root;
+    repositoryItem.iconPath = new vscode.ThemeIcon('repo');
+    repositoryItem.command = {
+      command: 'monoflow.openPanel',
+      title: 'Open folder',
+      arguments: [root],
+    };
+    return repositoryItem;
+  });
+}
+
+function createTaskTreeItems(root: string, tasks: SidebarTask[]): vscode.TreeItem[] {
+  return tasks
+    .filter((task) => task.root === root)
+    .sort((firstTask, secondTask) => secondTask.updated - firstTask.updated)
+    .map((task) => {
+      const taskItem = new vscode.TreeItem(task.title);
+      taskItem.id = 'task:' + task.id;
+      taskItem.tooltip = task.title;
+      taskItem.iconPath = new vscode.ThemeIcon('comment-discussion');
+      taskItem.command = { command: 'monoflow.openTask', title: 'Open task', arguments: [task.id] };
+      return taskItem;
+    });
+}
