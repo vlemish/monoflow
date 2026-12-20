@@ -36,3 +36,21 @@ it('opens tasks by id under their exact repository and keeps repository filters'
   expect(workspaceChildren(children[0], roots, tasks)).toEqual([]);
   expect(workspaceChildren(first, [], tasks)).toEqual([]);
 });
+
+it('identifies linked worktrees while keeping navigation and tasks local to each path', () => {
+  const roots = ['/main', '/linked'];
+  const tasks = [
+    { id: 'one', root: roots[0], title: 'Main task', updated: 1 },
+    { id: 'two', root: roots[1], title: 'Linked task', updated: 2 },
+  ];
+  const [, repositories] = workspaceChildren(undefined, roots, tasks);
+
+  const [main, linked] = workspaceChildren(repositories, roots, tasks, () => roots[0]);
+
+  expect(main.description).toBeUndefined();
+  expect(linked.description).toBe('Worktree of main');
+  expect(linked.command?.arguments).toEqual(['/linked']);
+  expect(workspaceChildren(linked, roots, tasks).map((item) => item.label)).toEqual([
+    'Linked task',
+  ]);
+});

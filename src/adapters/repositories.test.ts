@@ -1,8 +1,16 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { discoverRepositories } from './repositories.js';
+import { discoverWorkspaceRepositories } from './repositories.js';
+
+const executeFile = promisify(execFile);
+
+async function discoverRepositories(folders: string[]) {
+  return (await discoverWorkspaceRepositories(folders)).map(({ root }) => root);
+}
 
 let workspace: string;
 
@@ -33,4 +41,26 @@ it('finds grouped repositories and worktrees once, without entering repositories
 it('keeps folders without repositories available and supports an empty workspace', async () => {
   expect(await discoverRepositories([workspace])).toEqual([workspace]);
   expect(await discoverRepositories([])).toEqual([]);
+});
+
+it('reports the shared main repository root for actual linked worktrees', async () => {
+  const repository = join(workspace, 'repository');
+  const worktree = join(workspace, 'linked-worktree');
+  await mkdir(repository);
+  await executeFile('git', ['init', repository]);
+  await executeFile('git', [
+    '-C',
+    repository,
+    'worktree',
+    'add',
+    '--orphan',
+    '-b',
+    'linked',
+    worktree,
+  ]);
+
+  expect(await discoverWorkspaceRepositories([workspace])).toEqual([
+    { root: worktree, repositoryRoot: repository },
+    { root: repository, repositoryRoot: repository },
+  ]);
 });

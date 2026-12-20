@@ -7,8 +7,13 @@ const conversationTarget = { taskId: z.string(), id: z.string() };
 
 const conversationInput = { provider, settings, draft };
 
+const repositoryPreferences = z.strictObject({ root: z.string(), provider, settings });
+
+export type RepositoryPreferences = z.infer<typeof repositoryPreferences>;
+
 export const WebviewMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('models'), provider, root: z.string() }),
+  z.strictObject({ type: z.literal('savePreferences'), root: z.string(), provider, settings }),
   z.strictObject({ type: z.literal('ready'), version }),
   z.strictObject({ type: z.literal('connected'), version }),
   z.strictObject({
@@ -55,6 +60,7 @@ export const ExtensionMessageSchema = z.discriminatedUnion('type', [
     taskId: z.optional(z.string()),
     id: z.optional(z.string()),
     root: z.optional(z.string()),
+    preferences: z.optional(z.array(repositoryPreferences)),
   }),
   z.strictObject({
     type: z.literal('files'),

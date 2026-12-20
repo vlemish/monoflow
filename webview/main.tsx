@@ -68,7 +68,8 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
   );
 }
 
-function TaskView({ task, conversationId }: { task: Task; conversationId?: string }) {
+function TaskView({ task, data }: { task: Task; data: Snapshot }) {
+  const conversationId = data.id;
   const conversation =
     task.conversations.find((item) => item.id === conversationId) ?? task.conversations[0];
   const [adding, setAdding] = useState(false);
@@ -128,7 +129,13 @@ function TaskView({ task, conversationId }: { task: Task; conversationId?: strin
       {adding ? (
         <>
           <h2>New conversation</h2>
-          <Composer post={post} root={task.root} task={task} />
+          <Composer
+            post={post}
+            root={task.root}
+            task={task}
+            preferences={data.preferences?.find((item) => item.root === task.root)}
+            allowSaveDefaults={data.roots.includes(task.root)}
+          />
         </>
       ) : (
         <Chat key={conversation.id} task={task} conversation={conversation} />
@@ -230,6 +237,8 @@ function Dashboard({ data }: { data: Snapshot }) {
         </label>
         <Composer
           key={root}
+          preferences={data.preferences?.find((item) => item.root === root)}
+          allowSaveDefaults
           root={root}
           post={post}
           title={title}
@@ -262,7 +271,7 @@ function Dashboard({ data }: { data: Snapshot }) {
 }
 
 function renderWorkspaceView(data: Snapshot, task: Task | undefined) {
-  if (task) return <TaskView task={task} conversationId={data.id} />;
+  if (task) return <TaskView task={task} data={data} />;
   if (data.taskId) return <p>Reopen this task’s workspace folder.</p>;
   return <Dashboard key={data.root} data={data} />;
 }

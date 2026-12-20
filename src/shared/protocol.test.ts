@@ -35,3 +35,29 @@ it('keeps old settings valid and accepts explicit effort for a default model', (
     WebviewMessageSchema.safeParse({ ...save, settings: { ...save.settings, effort: '' } }).success,
   ).toBe(false);
 });
+
+it('validates repository defaults without accepting a draft or arbitrary permissions', () => {
+  const defaults = {
+    root: '/project',
+    provider: 'codex',
+    settings: { model: '', permission: 'read-only', effort: 'high' },
+  };
+  const message = { type: 'savePreferences', ...defaults };
+
+  expect(WebviewMessageSchema.parse(message)).toEqual(message);
+  expect(WebviewMessageSchema.safeParse({ ...message, draft: {} }).success).toBe(false);
+  expect(
+    WebviewMessageSchema.safeParse({
+      ...message,
+      settings: { model: '', permission: 'unknown' },
+    }).success,
+  ).toBe(false);
+  expect(
+    ExtensionMessageSchema.parse({
+      type: 'snapshot',
+      tasks: [],
+      roots: ['/project'],
+      preferences: [defaults],
+    }),
+  ).toMatchObject({ preferences: [defaults] });
+});

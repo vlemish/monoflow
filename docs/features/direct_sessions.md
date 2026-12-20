@@ -12,6 +12,7 @@ sources:
   - webview/scroll.tsx
   - webview/transcript.tsx
   - src/adapters/repositories.ts
+  - src/adapters/repositoryPreferences.ts
   - src/extension.ts
   - webview/main.tsx
   - webview/composer.tsx
@@ -23,6 +24,10 @@ sources:
 # Direct sessions
 
 Open Workspace from the native tree. The sidebar and New task share a list of Git repositories and worktrees. Discovery searches grouping folders and stops at each repository root. A folder with no repositories remains available as a fallback. Run Monoflow: Refresh Repositories after cloning or removing a repository.
+
+Workspace folder changes trigger discovery automatically. The sidebar identifies linked worktrees by their main repository when Git can resolve it. Only workspace roots and discovered directories are available. Tasks remain tied to their directory and reappear when that path returns.
+
+In New task or New conversation, choose an agent, model, effort and permission mode, then select **Save as repository defaults**. VS Code stores these defaults in workspace state. Linked worktrees share defaults within this workspace. Existing conversations keep their settings.
 
 Expand a repository to open its tasks, sorted by most recent update. Select the repository itself to filter the workspace. Create a task with an optional name, comma-separated text or URL references and the first conversation. A task tab can add and switch between independent conversations. Dashboard rows target a specific conversation, even if another one in the same task is running.
 

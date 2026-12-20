@@ -7,7 +7,8 @@ import {
   type ExtensionMessage,
   type WebviewMessage,
 } from './shared/protocol.js';
-import { discoverRepositories } from './adapters/repositories.js';
+import { RepositoryPreferences } from './adapters/repositoryPreferences.js';
+import { discoverWorkspaceRepositories } from './adapters/repositories.js';
 import { storage } from './adapters/storage.js';
 import { Claude } from './adapters/claude.js';
 import { Codex } from './adapters/codex.js';
@@ -32,6 +33,7 @@ export function deactivate() {
 }
 
 export async function activate(context: vscode.ExtensionContext) {
+  const preferences = new RepositoryPreferences(context.workspaceState);
   let repositories: string[] = [];
   let taskRoots = new Set<string>();
   const views = new Map<string, View>();
@@ -43,16 +45,18 @@ export async function activate(context: vscode.ExtensionContext) {
 
   async function loadRepositories() {
     const folders = getWorkspaceRoots();
-    const discovered = await discoverRepositories(folders);
+    const discovered = await discoverWorkspaceRepositories(folders);
+    const roots = discovered.map(({ root }) => root);
     // Keep tasks created against a parent folder before repository discovery accessible.
-    const availableRoots = new Set([...folders, ...discovered]);
+    const availableRoots = new Set([...folders, ...roots]);
     const loadedRoots = new Set([...tasks.values()].map((task) => task.root));
     const missingRoots = [...availableRoots].filter((root) => !loadedRoots.has(root));
 
     const restoredTasks = await database.list(missingRoots);
     for (const task of restoredTasks) tasks.set(task.id, recover(task));
 
-    repositories = discovered;
+    preferences.setWorkspace(discovered);
+    repositories = roots;
     taskRoots = availableRoots;
   }
 
@@ -116,6 +120,7 @@ export async function activate(context: vscode.ExtensionContext) {
       type: 'snapshot',
       tasks: list.map((task) => projectTask(task, key, view.id)),
       roots: repositories,
+      preferences: preferences.snapshot(),
       taskId: key || undefined,
       id: view.id,
       root: view.root,
@@ -157,6 +162,12 @@ export async function activate(context: vscode.ExtensionContext) {
     reply: (message: ExtensionMessage) => void,
   ) {
     switch (message.type) {
+      case 'savePreferences': {
+        const { root, provider, settings } = message;
+        await preferences.save(root, { provider, settings });
+        refresh();
+        return;
+      }
       case 'models': {
         if (!taskRoots.has(message.root)) throw Error('Choose an open folder.');
         const models = await agents[message.provider].models(message.root);
@@ -194,6 +205,7 @@ export async function activate(context: vscode.ExtensionContext) {
         type:
           | 'ready'
           | 'connected'
+          | 'savePreferences'
           | 'models'
           | 'files'
           | 'file'
@@ -282,7 +294,10 @@ export async function activate(context: vscode.ExtensionContext) {
     treeDataProvider: {
       onDidChangeTreeData: change.event,
       getTreeItem: (item) => item,
-      getChildren: (parent) => workspaceChildren(parent, repositories, [...tasks.values()]),
+      getChildren: (parent) =>
+        workspaceChildren(parent, repositories, [...tasks.values()], (root) =>
+          preferences.repositoryRoot(root),
+        ),
     },
   });
 
