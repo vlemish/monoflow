@@ -26,7 +26,9 @@ sources:
 
 Open Workspace from the native tree. The sidebar and New task share a list of Git repositories and worktrees. Discovery searches grouping folders and stops at each repository root. A folder with no repositories remains available as a fallback. Run Monoflow: Refresh Repositories after cloning or removing a repository.
 
-Workspace folder changes trigger discovery automatically. The sidebar identifies linked worktrees by their main repository when Git can resolve it. Only workspace roots and discovered directories are available. Tasks remain tied to their directory and reappear when that path returns.
+Workspace folder changes trigger discovery automatically. The sidebar identifies linked worktrees by their main repository when Git can resolve it. Repository tasks remain tied to their directory and reappear when that path returns.
+
+Choose **No repository** in New task or use the plus button on that sidebar group. This works in an empty window. These tasks load across windows sharing the extension’s global storage. Each task uses its own persistent directory. New conversations start without repository defaults. Attach a selected file or editor selection to share a copy of its text. Workspace search, file navigation and the referenced files list are unavailable. See [provider approvals](../components/execution.md).
 
 In New task or New conversation, choose an agent, model, effort and permission mode, then select **Save as repository defaults**. VS Code stores these defaults in workspace state. Linked worktrees share defaults within this workspace. Existing conversations keep their settings.
 

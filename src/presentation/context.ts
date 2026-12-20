@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { NO_REPOSITORY } from '../domain/session.constants.js';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ExtensionMessage, WebviewMessage } from '../shared/protocol.js';
 
 const MAX_TEXT = 200_000;
@@ -32,6 +33,11 @@ export class WorkspaceContext implements vscode.Disposable {
 
       if (!this.isAvailableRoot(message.root)) throw new Error('Repository is not open');
 
+      if (message.root === NO_REPOSITORY) {
+        if (message.type !== 'attach') throw Error('No repository is selected.');
+        return await this.attachExplicitContent(message.selection, reply);
+      }
+
       const folder = vscode.Uri.file(message.root);
       const canonicalRoot = await realpath(folder.fsPath);
 
@@ -49,6 +55,40 @@ export class WorkspaceContext implements vscode.Disposable {
     } catch (error) {
       reply({ type: 'error', text: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  private async attachExplicitContent(
+    selectionOnly: boolean,
+    reply: (message: ExtensionMessage) => void,
+  ) {
+    let attachment;
+    if (selectionOnly) {
+      const editor = this.getCurrentEditor();
+      if (!editor || editor.document.isClosed || editor.selection.isEmpty) {
+        throw Error('Select text in an editor first.');
+      }
+
+      attachment = {
+        path: basename(editor.document.fileName),
+        text: editor.document.getText(editor.selection),
+        line: editor.selection.start.line + 1,
+      };
+    } else {
+      const selected = await vscode.window.showOpenDialog({
+        canSelectMany: false,
+        openLabel: 'Attach file',
+      });
+      const file = selected?.[0];
+      if (!file) return;
+      if (file.scheme !== 'file') throw Error('Choose a local file.');
+
+      const document = await vscode.workspace.openTextDocument(file);
+      attachment = { path: basename(file.fsPath), text: document.getText() };
+    }
+
+    if (attachment.text.length > MAX_TEXT)
+      throw Error('File exceeds 200,000 characters. Attach a selection instead.');
+    reply({ type: 'attached', root: NO_REPOSITORY, attachment });
   }
 
   private async openLink(value: string): Promise<void> {

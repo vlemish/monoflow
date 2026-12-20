@@ -13,6 +13,7 @@ export const CodexMethod = {
   ItemStarted: 'item/started',
   ItemCompleted: 'item/completed',
   TurnCompleted: 'turn/completed',
+  PermissionsApproval: 'item/permissions/requestApproval',
   CommandApproval: 'item/commandExecution/requestApproval',
   FileChangeApproval: 'item/fileChange/requestApproval',
 } as const;
@@ -51,6 +52,8 @@ export interface CodexRpcResult {
     supportedReasoningEfforts?: Array<{ reasoningEffort: string }>;
   }>;
   nextCursor?: string;
+  activePermissionProfile?: { id: string } | null;
+  cwd?: string;
   thread?: { id: string };
   approvalsReviewer?: string;
   turn?: { id: string };
@@ -69,6 +72,7 @@ export interface CodexNotification {
   method: string;
   id?: number | string;
   params: {
+    permissions?: Record<string, unknown>;
     threadId: string;
     turnId?: string;
     delta?: string;

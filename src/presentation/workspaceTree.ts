@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import type { Task } from '../domain/session.js';
+import { NO_REPOSITORY } from '../domain/session.constants.js';
 
 type SidebarTask = Pick<Task, 'id' | 'root' | 'title' | 'updated' | 'archived'>;
 
@@ -12,6 +13,7 @@ export function workspaceChildren(
 ) {
   if (!parent) return createWorkspaceTreeItems();
   if (parent.id === 'repositories') return createRepositoryTreeItems(roots, tasks, repositoryRoot);
+  if (parent.id === 'no-repository') return createTaskTreeItems(NO_REPOSITORY, tasks);
 
   const root = parent.resourceUri?.fsPath;
   if (!root || !roots.includes(root)) return [];
@@ -30,7 +32,20 @@ function createWorkspaceTreeItems(): vscode.TreeItem[] {
   );
   repositories.id = 'repositories';
 
-  return [workspaceItem, repositories];
+  const noRepository = new vscode.TreeItem(
+    'No repository',
+    vscode.TreeItemCollapsibleState.Collapsed,
+  );
+  noRepository.id = 'no-repository';
+  noRepository.iconPath = new vscode.ThemeIcon('comment-discussion');
+  noRepository.contextValue = 'noRepositoryGroup';
+  noRepository.command = {
+    command: 'monoflow.openPanel',
+    title: 'Open tasks without a repository',
+    arguments: [NO_REPOSITORY],
+  };
+
+  return [workspaceItem, repositories, noRepository];
 }
 
 function createRepositoryTreeItems(

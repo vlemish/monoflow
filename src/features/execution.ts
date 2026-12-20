@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ConversationStatus, EntryKind } from '../domain/session.constants.js';
+import { ConversationStatus, EntryKind, NO_REPOSITORY } from '../domain/session.constants.js';
 import type { Task, Conversation, Entry, Draft, Attachment } from '../domain/session.js';
 import { AgentEventType, type Agents, type AgentEvent } from '../ports/agent.js';
 
@@ -49,6 +49,7 @@ export class Execution {
     private agents: Agents,
     private save: (task: Task) => Promise<void>,
     private refresh: () => void,
+    private prepareDirectory?: (taskId: string) => Promise<string>,
   ) {}
 
   busy(root: string) {
@@ -135,9 +136,15 @@ export class Execution {
     signal.throwIfAborted();
 
     const agent = this.agents[conversation.provider];
+    const repositoryFree = task.root === NO_REPOSITORY;
+    const root = repositoryFree ? await this.prepareDirectory?.(task.id) : task.root;
+    if (!root) throw Error('Task directory unavailable.');
+    signal.throwIfAborted();
+
     const events = agent.run({
       id: conversation.id,
-      root: task.root,
+      root,
+      repositoryFree,
       sessionId: conversation.sessionId,
       prompt: buildPrompt(task, draft),
       settings: conversation.settings,

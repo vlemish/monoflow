@@ -1,3 +1,5 @@
+export const NO_REPOSITORY = 'monoflow:no-repository';
+
 export const PermissionMode = {
   Default: 'default',
   ReadOnly: 'read-only',

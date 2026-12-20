@@ -1,4 +1,5 @@
 import { useMemo } from 'preact/hooks';
+import { NO_REPOSITORY } from '../src/domain/session.constants.js';
 import { groupTranscriptEntries } from '../src/shared/transcript.js';
 import type { Conversation, Entry, Task } from '../src/domain/session.js';
 import type { WebviewMessage } from '../src/shared/protocol.js';
@@ -16,8 +17,10 @@ interface TranscriptProps {
 
 export function TranscriptMessages({ task, conversation, post }: TranscriptProps) {
   const entries = groupTranscriptEntries(conversation.entries);
-  const openFile = (path: string, line?: number) =>
-    post({ type: 'file', path, line, root: task.root });
+  const hasRepository = task.root !== NO_REPOSITORY;
+  function openFile(path: string, line?: number) {
+    if (hasRepository) post({ type: 'file', path, line, root: task.root });
+  }
 
   return (
     <div class="transcript-messages">
@@ -25,16 +28,21 @@ export function TranscriptMessages({ task, conversation, post }: TranscriptProps
         <article key={`${entry.turn}:${index}`} class={`message message-${entry.kind}`}>
           <Message entry={entry} post={post} openFile={openFile} />
           {entry.attachments?.map((file) => (
-            <button class="message-file" onClick={() => openFile(file.path, file.line)}>
+            <button
+              disabled={!hasRepository}
+              class="message-file"
+              onClick={() => openFile(file.path, file.line)}
+            >
               <Icon name="file" /> {file.path}
               {file.line ? `:${file.line}` : ''}
             </button>
           ))}
-          {entry.files?.map((path) => (
-            <button class="message-file" onClick={() => openFile(path)}>
-              <Icon name="file" /> {path}
-            </button>
-          ))}
+          {hasRepository &&
+            entry.files?.map((path) => (
+              <button class="message-file" onClick={() => openFile(path)}>
+                <Icon name="file" /> {path}
+              </button>
+            ))}
         </article>
       ))}
     </div>

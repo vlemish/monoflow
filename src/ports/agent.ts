@@ -3,6 +3,7 @@ import type { Provider, Settings } from '../domain/session.js';
 export interface Run {
   id: string; // conversation ID
   root: string;
+  repositoryFree?: boolean;
   sessionId?: string;
   prompt: string;
   settings: Settings;
