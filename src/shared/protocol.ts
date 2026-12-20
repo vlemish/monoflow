@@ -33,6 +33,7 @@ const repositoryPreferences = z.strictObject({ root: z.string(), provider, setti
 export type RepositoryPreferences = z.infer<typeof repositoryPreferences>;
 
 export const WebviewMessageSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('refreshProviders') }),
   z.strictObject({ type: z.literal('gitOptions'), root: z.string() }),
   z.strictObject({ type: z.literal('changeGit'), taskId: z.string(), git: gitContext }),
   z.strictObject({ type: z.literal('models'), provider, root: z.string() }),
@@ -89,6 +90,7 @@ export const ExtensionMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('snapshot'),
     tasks: z.array(task),
+    providerAvailability: z.optional(z.strictObject({ codex: z.boolean(), claude: z.boolean() })),
     roots: z.array(z.string()),
     createRequest: z.optional(z.number()),
     taskId: z.optional(z.string()),

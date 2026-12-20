@@ -1,5 +1,4 @@
-import { constants } from 'node:fs';
-import { access, stat } from 'node:fs/promises';
+import { isExecutable } from './providerAvailability.js';
 import { join } from 'node:path';
 
 const platforms = new Map([
@@ -20,15 +19,6 @@ export function bundledCodexPath(extensionPath: string, platform: string, archit
 
   const executable = platform === 'win32' ? 'codex.exe' : 'codex';
   return join(extensionPath, 'bin', `${system}-${processor}`, executable);
-}
-
-async function isExecutable(path: string) {
-  try {
-    await access(path, constants.X_OK);
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
 }
 
 export async function resolveCodexExecutable(configured: string, extensionPath?: string) {

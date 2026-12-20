@@ -100,7 +100,10 @@ export class Execution {
     try {
       await this.save(task);
       await this.runProvider(task, turn, draft);
+      turn.controller.signal.throwIfAborted();
+
       conversation.status = ConversationStatus.Idle;
+      conversation.completedAt = Date.now();
     } catch (error) {
       if (!turn.controller.signal.aborted) this.recordFailure(turn, draft, error);
     } finally {

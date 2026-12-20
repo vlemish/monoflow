@@ -16,6 +16,7 @@ import { TranscriptScroll } from './scroll.js';
 import { GitSelectors, useGit } from './git.js';
 import { Composer } from './composer.js';
 import { Icon } from './icon.js';
+import { dashboardItems, type DashboardItem } from '../src/presentation/dashboard.js';
 
 declare function acquireVsCodeApi(): { postMessage(message: WebviewMessage): void };
 
@@ -267,49 +268,20 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
   );
 }
 
-type DashboardSectionConfig = {
-  title: string;
-  emptyMessage: string;
-  matches: (conversation: Conversation) => boolean;
-};
+function providerStatus(available?: boolean) {
+  if (available === undefined) return 'Checking…';
+  return available ? 'Available' : 'Unavailable';
+}
 
-const DASHBOARD_SECTIONS: DashboardSectionConfig[] = [
-  {
-    title: 'Needs attention',
-    emptyMessage: 'No pending decisions or errors.',
-    matches: (conversation) => ['waiting', 'failed', 'interrupted'].includes(conversation.status),
-  },
-  {
-    title: 'Running tasks',
-    emptyMessage: 'No active sessions.',
-    matches: (conversation) => conversation.status === 'running',
-  },
-  {
-    title: 'Recent tasks',
-    emptyMessage: 'Completed conversations appear here.',
-    matches: (conversation) => conversation.status === 'idle',
-  },
-];
-
-function DashboardSection({
-  section,
-  tasks,
+function DashboardRows({
+  rows,
   summaries,
 }: {
-  section: DashboardSectionConfig;
-  tasks: Task[];
+  rows: DashboardItem[];
   summaries: Map<string, string>;
 }) {
-  const rows = tasks.flatMap((task) =>
-    task.conversations.filter(section.matches).map((conversation) => ({ task, conversation })),
-  );
-
   return (
-    <section class="card">
-      <h2>
-        {section.title} <small>{rows.length}</small>
-      </h2>
-      {!rows.length && <small>{section.emptyMessage}</small>}
+    <>
       {rows.map(({ task, conversation }) => (
         <div class="row task-row" key={conversation.id}>
           <button
@@ -324,6 +296,9 @@ function DashboardSection({
               </strong>
               <small>
                 {conversation.title} ({conversation.provider}, {name(task.root)})
+                {conversation.status === 'idle' && conversation.completedAt !== undefined && (
+                  <> · Completed {new Date(conversation.completedAt).toLocaleString()}</>
+                )}
               </small>
             </span>
             <span class={'badge ' + conversation.status}>{conversation.status}</span>
@@ -331,7 +306,7 @@ function DashboardSection({
           <TaskActions task={task} />
         </div>
       ))}
-    </section>
+    </>
   );
 }
 
@@ -354,6 +329,7 @@ function Dashboard({ data }: { data: Snapshot }) {
       .map((task) => [task.id, taskStatus(task.conversations).label]),
   );
   const list = filterTasks(data.tasks, filters);
+  const items = dashboardItems(list);
 
   function startCreation() {
     setRoot(filters.root || data.roots[0] || NO_REPOSITORY);
@@ -395,6 +371,7 @@ function Dashboard({ data }: { data: Snapshot }) {
         </label>
         <Composer
           key={root}
+          providerAvailability={data.providerAvailability}
           preferences={data.preferences?.find((item) => item.root === root)}
           allowSaveDefaults={hasRepository}
           root={hasRepository ? (context.git?.worktree ?? '') : NO_REPOSITORY}
@@ -428,15 +405,48 @@ function Dashboard({ data }: { data: Snapshot }) {
       {!list.length && data.tasks.length > 0 ? (
         <p role="status">No tasks match these filters.</p>
       ) : (
-        DASHBOARD_SECTIONS.map((section) => (
-          <DashboardSection
-            key={section.title}
-            section={section}
-            tasks={list}
-            summaries={summaries}
-          />
+        [
+          {
+            title: 'Needs attention',
+            empty: 'No pending decisions or errors.',
+            rows: items.attention,
+          },
+          { title: 'Running tasks', empty: 'No active sessions.', rows: items.running },
+          {
+            title: 'Recently completed',
+            empty: 'No completed conversations yet.',
+            rows: items.recent,
+          },
+        ].map(({ title, empty, rows }) => (
+          <section class="card" key={title}>
+            <h2>
+              {title} <small>{rows.length}</small>
+            </h2>
+            {!rows.length && <small>{empty}</small>}
+            <DashboardRows rows={rows} summaries={summaries} />
+          </section>
         ))
       )}
+      {!!items.older.length && (
+        <details class="card">
+          <summary>Other idle conversations ({items.older.length})</summary>
+          <DashboardRows rows={items.older} summaries={summaries} />
+        </details>
+      )}
+      <section class="card">
+        <h2>Provider availability</h2>
+        <div class="actions" role="status">
+          <span>Codex · {providerStatus(data.providerAvailability?.codex)}</span>
+          <span>Claude Code · {providerStatus(data.providerAvailability?.claude)}</span>
+          <button
+            disabled={!data.providerAvailability}
+            onClick={() => post({ type: 'refreshProviders' })}
+          >
+            Refresh
+          </button>
+        </div>
+        <small>Checks local CLI executables only.</small>
+      </section>
     </main>
   );
 }

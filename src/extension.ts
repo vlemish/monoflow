@@ -14,6 +14,7 @@ import { prepareTaskDirectory } from './adapters/taskDirectory.js';
 import { storage } from './adapters/storage.js';
 import { Claude } from './adapters/claude.js';
 import { Codex } from './adapters/codex.js';
+import { providerAvailability } from './adapters/providerAvailability.js';
 import { resolveCodexExecutable } from './adapters/codexExecutable.js';
 import { createRunGuard } from './features/runGuard.js';
 import { notifyInput } from './features/inputNotification.js';
@@ -118,10 +119,32 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.extensions.getExtension('openai.chatgpt')?.extensionPath,
   );
 
+  const claudeExecutable = config.get('claudeExecutable', 'claude');
   const agents = {
-    claude: new Claude(config.get('claudeExecutable', 'claude')),
+    claude: new Claude(claudeExecutable),
     codex: new Codex(codexExecutable),
   };
+
+  let availability: Awaited<ReturnType<typeof providerAvailability>> | undefined;
+  let checkingProviders = false;
+
+  async function refreshProviders() {
+    if (checkingProviders) return;
+    checkingProviders = true;
+    availability = undefined;
+    refresh();
+
+    try {
+      availability = await providerAvailability({
+        codex: codexExecutable,
+        claude: claudeExecutable,
+      });
+    } finally {
+      checkingProviders = false;
+      refresh();
+    }
+  }
+
   function visibleRoot(task: Task) {
     if (taskRoots.has(task.root)) return task.root;
     if (!task.git) return undefined;
@@ -248,6 +271,7 @@ export async function activate(context: vscode.ExtensionContext) {
       tasks: list.map((task) => projectTask(task, key, view.id)),
       roots: repositories,
       preferences: preferences.snapshot(),
+      providerAvailability: availability,
       taskId: key || undefined,
       id: view.id,
       root: view.root,
@@ -361,6 +385,8 @@ export async function activate(context: vscode.ExtensionContext) {
     reply: (message: ExtensionMessage) => void,
   ) {
     switch (message.type) {
+      case 'refreshProviders':
+        return refreshProviders();
       case 'gitOptions': {
         const root = message.root;
         try {
@@ -503,6 +529,8 @@ export async function activate(context: vscode.ExtensionContext) {
       const message = parsedMessage.data;
       if (message.type === 'ready') {
         reply({ type: 'acknowledge', version: 1 });
+        if (!key)
+          void refreshProviders().catch((error) => reply({ type: 'error', text: String(error) }));
         snapshot(key, view);
       } else if (message.type === 'connected') {
         connected();
