@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'preact/hooks';
+import { Icon } from './icon.js';
 import { ExtensionMessageSchema, type WebviewMessage } from '../src/shared/protocol.js';
 import type { Conversation, Task, Provider, Draft, Settings } from '../src/domain/session.js';
-import { Icon } from './icon.js';
 
 interface Props {
   task?: Task;
