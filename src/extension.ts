@@ -530,7 +530,10 @@ export async function activate(context: vscode.ExtensionContext) {
         workspaceChildren(
           parent,
           repositories,
-          [...tasks.values()].map((task) => ({ ...task, root: visibleRoot(task) ?? task.root })),
+          [...tasks.values()].flatMap((task) => {
+            const root = visibleRoot(task);
+            return root ? [{ ...task, root }] : [];
+          }),
           (root) => preferences.repositoryRoot(root),
         ),
     },
@@ -575,6 +578,9 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('monoflow.archiveTask', (item: vscode.TreeItem) =>
       changeTask(sidebarTaskId(item), 'archive'),
     ),
+    vscode.commands.registerCommand('monoflow.restoreTask', (item: vscode.TreeItem) =>
+      changeTask(sidebarTaskId(item), 'restore'),
+    ),
     tree,
     change,
     files,
@@ -585,10 +591,20 @@ export async function activate(context: vscode.ExtensionContext) {
         typeof root === 'string' && canCreateTask(root) ? root : undefined,
       ),
     ),
-    vscode.commands.registerCommand('monoflow.openTask', (taskId: string) => {
-      const task = getTask(taskId);
-      openTask(task, views.get(taskId)?.id ?? task.conversations[0].id);
-    }),
+    vscode.commands.registerCommand(
+      'monoflow.openTask',
+      (taskId: string, conversationId?: string) => {
+        const task = getTask(taskId);
+        if (
+          conversationId !== undefined &&
+          !task.conversations.some((conversation) => conversation.id === conversationId)
+        ) {
+          throw Error('This conversation is no longer available.');
+        }
+
+        openTask(task, conversationId ?? views.get(taskId)?.id ?? task.conversations[0].id);
+      },
+    ),
     vscode.commands.registerCommand('monoflow.refreshRepositories', scheduleRefresh),
     vscode.workspace.onDidChangeWorkspaceFolders(scheduleRefresh),
   );
