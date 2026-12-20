@@ -154,7 +154,7 @@ export class Claude implements Agent {
     return {
       cwd: request.root,
       pathToClaudeCodeExecutable: this.executable,
-      settingSources: ['user', 'project', 'local'],
+      settingSources: request.repositoryFree ? [] : ['user', 'project', 'local'],
       strictMcpConfig: true,
       ...(readOnly ? { tools: ['Read', 'Glob', 'Grep'] } : {}),
       ...(!useProviderDefaultPermissions && permissionMode ? { permissionMode } : {}),
@@ -162,6 +162,34 @@ export class Claude implements Agent {
       ...(effort ? { effort } : {}),
       includePartialMessages: true,
       canUseTool: (toolName, input) => this.approveTool(request, readOnly, toolName, input),
+      hooks: request.repositoryFree ? this.taskHooks(request, readOnly) : undefined,
+    };
+  }
+
+  private taskHooks(request: Run, readOnly: boolean): Options['hooks'] {
+    return {
+      PreToolUse: [
+        {
+          hooks: [
+            async (input) => {
+              if (input.hook_event_name !== 'PreToolUse') return {};
+              const decision = await this.approveTool(
+                request,
+                readOnly,
+                input.tool_name,
+                input.tool_input as Record<string, unknown>,
+              ).catch(() => ({ behavior: 'deny' as const }));
+
+              return {
+                hookSpecificOutput: {
+                  hookEventName: 'PreToolUse',
+                  permissionDecision: request.signal.aborted ? 'deny' : decision.behavior,
+                },
+              };
+            },
+          ],
+        },
+      ],
     };
   }
 

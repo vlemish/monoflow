@@ -6,6 +6,7 @@ import {
   type WebviewMessage,
 } from '../src/shared/protocol.js';
 import type { Task, Conversation } from '../src/domain/session.js';
+import { NO_REPOSITORY } from '../src/domain/session.constants.js';
 import './style.css';
 import { filterTasks } from '../src/presentation/taskFilters.js';
 import { FilterBar, defaultFilters } from './filters.js';
@@ -22,7 +23,8 @@ const post = (message: WebviewMessage) => host.postMessage(message);
 
 type Snapshot = Extract<ExtensionMessage, { type: 'snapshot' }>;
 
-const name = (path: string) => path.split(/[\\/]/).at(-1);
+const name = (path: string) =>
+  path === NO_REPOSITORY ? 'No repository' : path.split(/[\\/]/).at(-1);
 
 function TaskActions({ task }: { task: Task }) {
   if (task.archived)
@@ -45,6 +47,11 @@ function TaskActions({ task }: { task: Task }) {
   );
 }
 
+function composerRoot(task: Task) {
+  if (task.root === NO_REPOSITORY) return NO_REPOSITORY;
+  return task.git?.worktree ?? '';
+}
+
 function Chat({
   task,
   conversation,
@@ -60,7 +67,7 @@ function Chat({
     <>
       <TranscriptScroll>
         <TranscriptMessages task={task} conversation={conversation} post={post} />
-        {changed.length > 0 && (
+        {changed.length > 0 && task.root !== NO_REPOSITORY && (
           <details>
             <summary>Referenced files ({changed.length})</summary>
             {changed.map((path) => (
@@ -104,7 +111,7 @@ function Chat({
         <Composer
           post={post}
           blocked={blocked}
-          root={task.git?.worktree ?? ''}
+          root={composerRoot(task)}
           task={task}
           conversation={conversation}
         />
@@ -117,12 +124,13 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
   const conversationId = data.id;
   const conversation =
     task.conversations.find((item) => item.id === conversationId) ?? task.conversations[0];
-  const context = useGit(task.root, post, task.git);
+  const hasRepository = task.root !== NO_REPOSITORY;
+  const context = useGit(hasRepository ? task.root : '', post, task.git);
   const [editing, setEditing] = useState(false);
   const busy = task.conversations.some(
     (item) => item.status === 'running' || item.status === 'waiting',
   );
-  const blocked = !!context.warning || editing;
+  const blocked = hasRepository && (!!context.warning || editing);
   const [adding, setAdding] = useState(false);
   useEffect(() => setAdding(false), [conversation.id, task.archived]);
   return (
@@ -164,50 +172,52 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
           </button>
         )}
       </header>
-      <section class="git-summary">
-        <div class="row">
-          {task.git && (
-            <span title={task.git.worktree}>
-              {task.git.branch} → {task.git.base} ·{' '}
-              {task.git.worktree ? name(task.git.worktree) : 'Inspection only'}
-            </span>
+      {hasRepository && (
+        <section class="git-summary">
+          <div class="row">
+            {task.git && (
+              <span title={task.git.worktree}>
+                {task.git.branch} → {task.git.base} ·{' '}
+                {task.git.worktree ? name(task.git.worktree) : 'Inspection only'}
+              </span>
+            )}
+            {!task.archived && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  context.setDraft(undefined);
+                  setEditing(!editing);
+                  if (!editing) context.refresh();
+                }}
+              >
+                {editing ? 'Cancel' : 'Change Git context'}
+              </button>
+            )}
+            {!editing && <button onClick={context.refresh}>Refresh</button>}
+          </div>
+          {editing && (
+            <>
+              <GitSelectors state={context} />
+              <button
+                class="primary"
+                disabled={!!context.problem || busy}
+                onClick={() => {
+                  if (!context.git || context.problem) return;
+                  post({ type: 'changeGit', taskId: task.id, git: context.git });
+                  setEditing(false);
+                }}
+              >
+                Save Git context
+              </button>
+            </>
           )}
-          {!task.archived && (
-            <button
-              disabled={busy}
-              onClick={() => {
-                context.setDraft(undefined);
-                setEditing(!editing);
-                if (!editing) context.refresh();
-              }}
-            >
-              {editing ? 'Cancel' : 'Change Git context'}
-            </button>
+          {!editing && context.warning && (
+            <p role="status" class="alert">
+              {context.warning}
+            </p>
           )}
-          {!editing && <button onClick={context.refresh}>Refresh</button>}
-        </div>
-        {editing && (
-          <>
-            <GitSelectors state={context} />
-            <button
-              class="primary"
-              disabled={!!context.problem || busy}
-              onClick={() => {
-                if (!context.git || context.problem) return;
-                post({ type: 'changeGit', taskId: task.id, git: context.git });
-                setEditing(false);
-              }}
-            >
-              Save Git context
-            </button>
-          </>
-        )}
-        {!editing && context.warning && (
-          <p role="status" class="alert">
-            {context.warning}
-          </p>
-        )}
-      </section>
+        </section>
+      )}
       <div class="row">
         <select
           aria-label="Conversation"
@@ -230,7 +240,7 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
           <h2>New conversation</h2>
           <Composer
             post={post}
-            root={task.git?.worktree ?? ''}
+            root={composerRoot(task)}
             repository={task.root}
             blocked={blocked}
             task={task}
@@ -306,9 +316,13 @@ function DashboardSection({ section, tasks }: { section: DashboardSectionConfig;
 
 function Dashboard({ data }: { data: Snapshot }) {
   const [creating, setCreating] = useState(!!data.createRequest);
-  const [selectedRoot, setRoot] = useState(data.root ?? data.roots[0] ?? '');
-  const root = data.roots.includes(selectedRoot) ? selectedRoot : (data.roots[0] ?? '');
-  const context = useGit(creating ? root : '', post);
+  const [selectedRoot, setRoot] = useState(data.root ?? data.roots[0] ?? NO_REPOSITORY);
+  const root =
+    selectedRoot === NO_REPOSITORY || data.roots.includes(selectedRoot)
+      ? selectedRoot
+      : NO_REPOSITORY;
+  const hasRepository = root !== NO_REPOSITORY;
+  const context = useGit(creating && hasRepository ? root : '', post);
   const [title, setTitle] = useState('');
   const [refs, setRefs] = useState('');
   const [filters, setFilters] = useState({ ...defaultFilters, root: data.root ?? '' });
@@ -316,11 +330,11 @@ function Dashboard({ data }: { data: Snapshot }) {
   const list = filterTasks(data.tasks, filters);
 
   function startCreation() {
-    setRoot(filters.root || data.roots[0]);
+    setRoot(filters.root || data.roots[0] || NO_REPOSITORY);
     setCreating(true);
   }
 
-  if (creating && root)
+  if (creating)
     return (
       <main>
         <header>
@@ -330,12 +344,13 @@ function Dashboard({ data }: { data: Snapshot }) {
         <label>
           Repository
           <select value={root} onChange={(event) => setRoot(event.currentTarget.value)}>
+            <option value={NO_REPOSITORY}>No repository</option>
             {data.roots.map((workspaceRoot) => (
               <option value={workspaceRoot}>{workspaceRoot}</option>
             ))}
           </select>
         </label>
-        <GitSelectors state={context} />
+        {hasRepository && <GitSelectors state={context} />}
         <label>
           Task name
           <input
@@ -355,11 +370,11 @@ function Dashboard({ data }: { data: Snapshot }) {
         <Composer
           key={root}
           preferences={data.preferences?.find((item) => item.root === root)}
-          allowSaveDefaults
-          root={context.git?.worktree ?? ''}
+          allowSaveDefaults={hasRepository}
+          root={hasRepository ? (context.git?.worktree ?? '') : NO_REPOSITORY}
           repository={root}
           git={context.git}
-          blocked={!!context.problem}
+          blocked={hasRepository && !!context.problem}
           post={post}
           title={title}
           references={refs.split(',')}
@@ -376,13 +391,13 @@ function Dashboard({ data }: { data: Snapshot }) {
       <header>
         <div>
           <h1>Workspace</h1>
-          <small>{filters.root || 'Monitor and reopen direct sessions.'}</small>
+          <small>{filters.root ? name(filters.root) : 'Monitor and reopen direct sessions.'}</small>
         </div>
-        <button class="primary" disabled={!data.roots.length} onClick={startCreation}>
+        <button class="primary" onClick={startCreation}>
           <Icon name="plus" /> New task
         </button>
       </header>
-      {!data.roots.length && <p>Open a folder in VS Code to start a session.</p>}
+      {!data.roots.length && <p>You can start a session without a repository.</p>}
       <FilterBar filters={filters} roots={roots} onChange={setFilters} />
       {!list.length && data.tasks.length > 0 ? (
         <p role="status">No tasks match these filters.</p>

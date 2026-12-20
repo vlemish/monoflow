@@ -28,6 +28,8 @@ Open Workspace from the native tree. The sidebar and New task share a list of Gi
 
 Workspace folder changes trigger discovery automatically. The sidebar identifies linked worktrees by their main repository when Git can resolve it. Git tasks can use an existing linked worktree of the selected repository. If the original directory disappears, another open checkout of that repository can display task history. Execution still requires the saved worktree.
 
+Choose **No repository** in New task or use the plus button on that sidebar group. This works in an empty window. These tasks load across windows sharing the extension’s global storage. Each task uses its own persistent directory. New conversations start without repository defaults. Attach a selected file or editor selection to share a copy of its text. Workspace search, file navigation and the referenced files list are unavailable. See [provider approvals](../components/execution.md).
+
 In New task or New conversation, choose an agent, model, effort and permission mode, then select **Save as repository defaults**. VS Code stores these defaults in workspace state. Linked worktrees share defaults within this workspace. Existing conversations keep their settings.
 
 Expand a repository to open its active [tasks](task_management.md), sorted by most recent update. Select the repository itself to filter the workspace. Create a task with an optional name, comma-separated text or URL references and the first conversation. A task tab can add and switch between independent conversations. Dashboard rows target a specific conversation, even if another one in the same task is running.

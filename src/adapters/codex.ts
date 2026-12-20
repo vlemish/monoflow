@@ -20,7 +20,11 @@ type ThreadListener = { request: Run; events: EventEmitter };
 type PendingRequest = { resolve: (value: CodexRpcResult) => void; reject: (error: Error) => void };
 
 function isApprovalMethod(method: string): boolean {
-  return method === CodexMethod.CommandApproval || method === CodexMethod.FileChangeApproval;
+  return (
+    method === CodexMethod.CommandApproval ||
+    method === CodexMethod.FileChangeApproval ||
+    method === CodexMethod.PermissionsApproval
+  );
 }
 
 function isToolItem(type: string): boolean {
@@ -119,7 +123,7 @@ export class Codex implements Agent {
     try {
       await this.rpc(CodexMethod.Initialize, {
         clientInfo: { name: 'monoflow', version: '0.1.0' },
-        capabilities: {},
+        capabilities: { experimentalApi: true },
       });
 
       this.write({ method: CodexMethod.Initialized });
@@ -151,18 +155,23 @@ export class Codex implements Agent {
 
       const stillActive =
         !request.signal.aborted && this.activeThreads.get(params.threadId) === listener;
+      if (method === CodexMethod.PermissionsApproval) {
+        const permissions = allow && stillActive ? params.permissions : {};
+        this.write({ id, result: { permissions, scope: 'turn' } });
+        return;
+      }
+
       const decision =
         allow && stillActive ? CodexApprovalDecision.Accept : CodexApprovalDecision.Decline;
       this.write({ id, result: { decision } });
     };
 
     if (request.settings.permission === PermissionMode.ReadOnly) return answer(false);
-    void request
-      .approve(
-        method === CodexMethod.CommandApproval ? 'Run command?' : 'Allow file changes?',
-        JSON.stringify(params, null, 2),
-      )
-      .then(answer, () => answer(false));
+    let title = 'Allow additional access for this turn?';
+    if (method === CodexMethod.CommandApproval) title = 'Run command?';
+    if (method === CodexMethod.FileChangeApproval) title = 'Allow file changes?';
+
+    void request.approve(title, JSON.stringify(params, null, 2)).then(answer, () => answer(false));
   }
 
   private async readModelSettings(root: string) {
@@ -212,11 +221,11 @@ export class Codex implements Agent {
 
   private createTurnOptions(request: Run) {
     const { model, permission } = request.settings;
-    const options: Record<string, unknown> = approvalOptions(request.settings);
+    const options: Record<string, unknown> = approvalOptions(request);
     if (model) options.model = model;
     if (request.settings.effort) options.effort = request.settings.effort;
 
-    if (permission !== PermissionMode.Default) {
+    if (!request.repositoryFree && permission !== PermissionMode.Default) {
       options.sandboxPolicy = createSandboxPolicy(request.root, permission);
     }
 
@@ -225,12 +234,13 @@ export class Codex implements Agent {
 
   private async openThread(request: Run) {
     const { model, permission } = request.settings;
-    const approvals = approvalOptions(request.settings);
+    const approvals = approvalOptions(request);
+    const profile = request.repositoryFree ? repositoryFreeOptions(request) : undefined;
     const options = {
       cwd: request.root,
       ...approvals,
       ...(model && { model }),
-      ...(permission !== PermissionMode.Default && { sandbox: permission }),
+      ...(profile ?? (permission !== PermissionMode.Default && { sandbox: permission })),
     };
 
     let response = request.sessionId
@@ -243,7 +253,8 @@ export class Codex implements Agent {
       request.sessionId &&
       reviewer &&
       response.approvalsReviewer &&
-      response.approvalsReviewer !== reviewer
+      (response.approvalsReviewer !== reviewer ||
+        (profile && response.activePermissionProfile?.id !== profile.permissions))
     ) {
       const threadId = request.sessionId;
       if (this.activeThreads.has(threadId)) throw Error('Codex session is already running');
@@ -254,6 +265,16 @@ export class Codex implements Agent {
 
     if (!response.thread) throw Error('Codex did not return a thread');
     verifyReviewer(reviewer, response.approvalsReviewer);
+    if (
+      request.repositoryFree &&
+      (response.activePermissionProfile?.id !== profile?.permissions ||
+        response.approvalsReviewer !== 'user' ||
+        response.cwd !== request.root)
+    )
+      throw Error(
+        'Codex did not confirm the task directory and permissions. Update Codex before retrying.',
+      );
+
     return response.thread.id;
   }
 
@@ -356,7 +377,17 @@ export class Codex implements Agent {
   }
 }
 
-function approvalOptions(settings: Run['settings']) {
+function approvalOptions({ settings, repositoryFree }: Run) {
+  if (repositoryFree) {
+    return {
+      approvalPolicy:
+        settings.permission === PermissionMode.ReadOnly
+          ? CodexApprovalPolicy.Never
+          : CodexApprovalPolicy.OnRequest,
+      approvalsReviewer: 'user',
+    };
+  }
+
   if (settings.permission === PermissionMode.Default) return {};
   if (settings.permission === PermissionMode.ReadOnly) {
     return { approvalPolicy: CodexApprovalPolicy.Never };
@@ -384,4 +415,22 @@ function verifyReviewer(requested?: string, effective?: string) {
 function createSandboxPolicy(root: string, permission: Run['settings']['permission']) {
   if (permission === PermissionMode.ReadOnly) return { type: CodexSandboxType.ReadOnly };
   return { type: CodexSandboxType.WorkspaceWrite, writableRoots: [root], networkAccess: false };
+}
+
+function repositoryFreeOptions(request: Run) {
+  const { permission } = request.settings;
+  const access = permission === PermissionMode.ReadOnly ? 'read' : 'write';
+  const profile = 'monoflow-' + request.id + '-' + access;
+
+  return {
+    permissions: profile,
+    config: {
+      permissions: {
+        [profile]: {
+          filesystem: { ':minimal': 'read', [request.root]: access },
+          network: { enabled: false },
+        },
+      },
+    },
+  };
 }

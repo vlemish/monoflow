@@ -21,6 +21,7 @@ import type {
   ModelOption,
   GitContext,
 } from '../src/domain/session.js';
+import { NO_REPOSITORY } from '../src/domain/session.constants.js';
 
 interface Props {
   preferences?: RepositoryPreferences;
@@ -71,7 +72,7 @@ export function Composer({
     preferences.settings.approvalsReviewer === settings.approvalsReviewer &&
     preferences.settings.permission === settings.permission;
 
-  const reviewerHint = reviewDescription(provider, settings);
+  const reviewerHint = root === NO_REPOSITORY ? undefined : reviewDescription(provider, settings);
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState<string>();
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -124,7 +125,7 @@ export function Composer({
   }, [root, provider, blocked]);
 
   function searchFiles(queryValue?: string) {
-    if (blocked || !root) queryValue = undefined;
+    if (blocked || !root || root === NO_REPOSITORY) queryValue = undefined;
     setQuery(queryValue);
     setPaths([]);
     if (queryValue !== undefined) post({ type: 'files', root, query: queryValue });
@@ -145,6 +146,11 @@ export function Composer({
   }
   return (
     <div class="form">
+      {root === NO_REPOSITORY && (
+        <small>
+          This task uses its own folder. Attach files or selections to share their contents.
+        </small>
+      )}
       {!conversation && (
         <label>
           Agent
@@ -231,13 +237,15 @@ export function Composer({
             }
           >
             <option value="default">
-              {provider === 'codex' ? 'Default (Codex session)' : 'Default'}
+              {provider === 'codex' && root !== NO_REPOSITORY
+                ? 'Default (Codex session)'
+                : 'Default'}
             </option>
             <option value="read-only">Read only</option>
             <option value="workspace-write">
               {provider === 'claude' ? 'Accept edits' : 'Workspace write · manual review'}
             </option>
-            {provider === 'codex' && (
+            {provider === 'codex' && root !== NO_REPOSITORY && (
               <option value={automaticReview}>Workspace write · automatic review</option>
             )}
           </select>
@@ -300,7 +308,7 @@ export function Composer({
           onInput={(event) => {
             const text = event.currentTarget.value;
             updateDraft({ ...draft, text });
-            searchFiles(text.match(/(?:^|\s)@([^\s@]*)$/)?.[1]);
+            if (root !== NO_REPOSITORY) searchFiles(text.match(/(?:^|\s)@([^\s@]*)$/)?.[1]);
           }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') searchFiles();
@@ -332,14 +340,16 @@ export function Composer({
           >
             <Icon name="selection" /> Selection
           </button>
-          <button
-            disabled={!root || blocked}
-            title="Find file"
-            aria-label="Find file"
-            onClick={() => searchFiles('')}
-          >
-            <Icon name="mention" />
-          </button>
+          {root !== NO_REPOSITORY && (
+            <button
+              disabled={!root || blocked}
+              title="Find file"
+              aria-label="Find file"
+              onClick={() => searchFiles('')}
+            >
+              <Icon name="mention" />
+            </button>
+          )}
           {isActive && task && conversation ? (
             <button onClick={() => post({ type: 'stop', taskId: task.id, id: conversation.id })}>
               <Icon name="stop" /> Stop

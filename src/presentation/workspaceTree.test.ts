@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { workspaceChildren } from './workspaceTree.js';
+import { NO_REPOSITORY } from '../domain/session.constants.js';
 
 vi.mock('vscode', () => ({
   TreeItem: class {
@@ -67,4 +68,16 @@ it('hides archived tasks and exposes item actions on the correct nodes', () => {
 
   tasks[0].archived = false;
   expect(workspaceChildren(repository, roots, tasks)[0].contextValue).toBe('task');
+});
+
+it('groups repository-free tasks separately and opens their filter', () => {
+  const tasks = [{ id: 'free', root: NO_REPOSITORY, title: 'Free task', updated: 1 }];
+  const [, , noRepository] = workspaceChildren(undefined, [], tasks);
+
+  expect(noRepository.id).toBe('no-repository');
+  expect(noRepository.contextValue).toBe('noRepositoryGroup');
+  expect(noRepository.command?.arguments).toEqual([NO_REPOSITORY]);
+  expect(workspaceChildren(noRepository, [], tasks).map((item) => item.label)).toEqual([
+    'Free task',
+  ]);
 });

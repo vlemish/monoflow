@@ -46,6 +46,14 @@ async function main() {
       vscodeExecutablePath,
       extensionDevelopmentPath: path.join(extensions, installed),
       extensionTestsPath: path.join(__dirname, 'suite.cjs'),
+      launchArgs: [...args, '--new-window', '--disable-workspace-trust', '--disable-updates'],
+      extensionTestsEnv: { MONOFLOW_EMPTY_WINDOW: '1' },
+    });
+    await runTests({
+      reuseMachineInstall: true,
+      vscodeExecutablePath,
+      extensionDevelopmentPath: path.join(extensions, installed),
+      extensionTestsPath: path.join(__dirname, 'suite.cjs'),
       launchArgs: [workspace, ...args, '--disable-workspace-trust', '--disable-updates'],
       extensionTestsEnv: { MONOFLOW_TEST_DB: path.join(profile, 'integration.sqlite') },
     });
