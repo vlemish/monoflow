@@ -78,7 +78,7 @@
       "view/item/context": [
         {
           "command": "monoflow.newTask",
-          "when": "view == monoflow.tasks && viewItem == repository",
+          "when": "view == monoflow.tasks && (viewItem == repository || viewItem == noRepositoryGroup)",
           "group": "inline"
         },
         {

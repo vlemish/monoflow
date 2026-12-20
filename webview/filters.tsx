@@ -1,5 +1,5 @@
 import type { TaskFilters } from '../src/presentation/taskFilters.js';
-import { ConversationStatus } from '../src/domain/session.constants.js';
+import { ConversationStatus, NO_REPOSITORY } from '../src/domain/session.constants.js';
 
 export const defaultFilters: TaskFilters = {
   query: '',
@@ -31,11 +31,14 @@ export function FilterBar({ filters, roots, onChange }: FilterBarProps) {
         onChange={(event) => onChange({ ...filters, root: event.currentTarget.value })}
       >
         <option value="">All repositories</option>
-        {roots.map((root) => (
-          <option key={root} value={root}>
-            {root}
-          </option>
-        ))}
+        <option value={NO_REPOSITORY}>No repository</option>
+        {roots
+          .filter((root) => root !== NO_REPOSITORY)
+          .map((root) => (
+            <option key={root} value={root}>
+              {root}
+            </option>
+          ))}
       </select>
       <select
         aria-label="Archive state"

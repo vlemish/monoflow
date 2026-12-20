@@ -16,6 +16,7 @@ function createAppServer(
     effective: (requested?: string) => string | undefined;
     resolved?: boolean;
   },
+  confirmProfile = false,
 ) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
@@ -39,6 +40,17 @@ function createAppServer(
         },
       ];
       return send({ id, result: { data } });
+    }
+    if (confirmProfile && params?.permissions && method.startsWith('thread/')) {
+      return send({
+        id,
+        result: {
+          thread: { id: 'a' },
+          cwd: params.cwd,
+          approvalsReviewer: params.approvalsReviewer,
+          activePermissionProfile: { id: params.permissions },
+        },
+      });
     }
     if (method === 'thread/unsubscribe') {
       review?.onThread(method, params);
@@ -69,6 +81,12 @@ function createAppServer(
           params: { threadId, turn: { status: 'completed' } },
         });
       }
+      if (confirmProfile)
+        return send({
+          id: threadId,
+          method: 'item/permissions/requestApproval',
+          params: { threadId, permissions: { fileSystem: { read: ['/outside'] } } },
+        });
       return send({
         id: threadId,
         method: 'item/commandExecution/requestApproval',
@@ -76,6 +94,13 @@ function createAppServer(
       });
     }
     if (result) {
+      if (confirmProfile) {
+        onTurn(result);
+        return send({
+          method: 'turn/completed',
+          params: { threadId: id, turn: { status: 'completed' } },
+        });
+      }
       const expectedDecision = id === 'a' ? 'accept' : 'decline';
       return send({
         method: 'turn/completed',
@@ -353,6 +378,59 @@ it('never unsubscribes an active conversation when another run requests a differ
     expect(onThread.mock.calls.some(([method]) => method === 'thread/unsubscribe')).toBe(false);
   } finally {
     await first.return?.(undefined);
+    agent.dispose();
+  }
+});
+
+it.each([true, false])('limits additional Codex access to one turn (allow=%s)', async (allow) => {
+  const messages = vi.fn();
+  const agent = new Codex('test', () =>
+    createAppServer(messages, 'custom', undefined, undefined, true),
+  );
+  const approve = vi.fn(async () => allow);
+
+  try {
+    for (const sessionId of [undefined, 'a']) {
+      const stream = agent.run({
+        id: 'a',
+        root: '/task',
+        repositoryFree: true,
+        sessionId,
+        prompt: 'hello',
+        settings: { model: '', permission: 'default' },
+        signal: new AbortController().signal,
+        approve,
+      });
+      for await (const event of stream) expect(event.type).toBeTruthy();
+    }
+
+    expect(approve).toHaveBeenCalledTimes(2);
+    expect(messages).toHaveBeenLastCalledWith({
+      permissions: allow ? { fileSystem: { read: ['/outside'] } } : {},
+      scope: 'turn',
+    });
+  } finally {
+    agent.dispose();
+  }
+});
+
+it('never sends a prompt when Codex cannot confirm the permission profile', async () => {
+  const turn = vi.fn();
+  const agent = new Codex('test', () => createAppServer(turn));
+  try {
+    const stream = agent.run({
+      id: 'a',
+      root: '/task',
+      repositoryFree: true,
+      prompt: 'hello',
+      settings: { model: '', permission: 'default' },
+      signal: new AbortController().signal,
+      approve: async () => false,
+    });
+
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow('did not confirm');
+    expect(turn).not.toHaveBeenCalled();
+  } finally {
     agent.dispose();
   }
 });

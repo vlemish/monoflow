@@ -215,3 +215,26 @@ async function collect(source: AsyncIterable<unknown>) {
   for await (const value of source) values.push(value);
   return values;
 }
+
+it.each([true, false])(
+  'forwards repository-free tool access before Claude runs it (allow=%s)',
+  async (allow) => {
+    createStream([done]);
+    const approve = vi.fn(async () => allow);
+    const run = request({ repositoryFree: true, approve });
+    await collect(new Claude('claude').run(run));
+    const options = mocks.query.mock.calls.at(-1)![0].options;
+    const hook = options.hooks.PreToolUse[0].hooks[0];
+    const input = { file_path: '/outside/report' };
+
+    const result = await hook({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Read',
+      tool_input: input,
+    });
+
+    expect(options.settingSources).toEqual([]);
+    expect(approve).toHaveBeenCalledWith('Read', JSON.stringify(input));
+    expect(result.hookSpecificOutput.permissionDecision).toBe(allow ? 'allow' : 'deny');
+  },
+);

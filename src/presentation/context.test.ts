@@ -2,12 +2,13 @@ import { it, expect, vi } from 'vitest';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdtemp, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
+import { NO_REPOSITORY } from '../domain/session.constants.js';
 import { WorkspaceContext } from './context.js';
 import * as vscode from 'vscode';
 
 vi.mock('vscode', () => ({
   Uri: { file: (fsPath: string) => ({ fsPath }) },
-  window: { onDidChangeActiveTextEditor: () => ({ dispose() {} }) },
+  window: { showOpenDialog: vi.fn(), onDidChangeActiveTextEditor: () => ({ dispose() {} }) },
   RelativePattern: class {
     constructor(
       public baseUri: { fsPath: string },
@@ -75,4 +76,26 @@ it('searches from the selected repository and returns paths relative to it', asy
     context.dispose();
     await rm(parent, { recursive: true, force: true });
   }
+});
+
+it('requires an explicit file choice without a repository and blocks workspace browsing', async () => {
+  const context = new WorkspaceContext(() => true);
+  const reply = vi.fn();
+  const root = NO_REPOSITORY;
+  const file = { scheme: 'file', fsPath: join(tmpdir(), 'example.txt') } as vscode.Uri;
+  vi.mocked(vscode.window.showOpenDialog).mockResolvedValue([file]);
+  vi.mocked(vscode.workspace.openTextDocument).mockResolvedValue({
+    getText: () => 'excerpt',
+  } as vscode.TextDocument);
+
+  await context.handle({ type: 'attach', root, selection: false }, reply);
+  expect(reply).toHaveBeenCalledWith({
+    type: 'attached',
+    root,
+    attachment: { path: 'example.txt', text: 'excerpt' },
+  });
+
+  await context.handle({ type: 'files', root, query: '' }, reply);
+  expect(reply).toHaveBeenLastCalledWith({ type: 'error', text: 'No repository is selected.' });
+  context.dispose();
 });

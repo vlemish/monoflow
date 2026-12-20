@@ -56,6 +56,27 @@ exports.run = async () => {
   const extension = vscode.extensions.getExtension('monoflow.monoflow');
   assert.ok(extension, 'packaged extension is installed');
   const api = await measure('Activation', () => extension.activate());
+  if (process.env.MONOFLOW_EMPTY_WINDOW) {
+    await measure('Create without a repository in an empty window', async () => {
+      assert.deepEqual(api.repositories, []);
+      await vscode.commands.executeCommand('monoflow.newTask');
+      assert.ok(api.panel);
+      await api.ready;
+      const snapshots = [];
+      const postMessage = api.panel.webview.postMessage.bind(api.panel.webview);
+      api.panel.webview.postMessage = (message) => {
+        if (message.type === 'snapshot') snapshots.push(message);
+        return postMessage(message);
+      };
+
+      await vscode.commands.executeCommand('monoflow.newTask', { id: 'no-repository' });
+      assert.equal(snapshots.at(-1).root, 'monoflow:no-repository');
+      assert.deepEqual(snapshots.at(-1).roots, []);
+      api.panel.dispose();
+    });
+    return;
+  }
+
   await measure('Discover Git repositories in a parent workspace', async () => {
     const { mkdir, writeFile } = require('node:fs/promises');
     const { join } = require('node:path');
