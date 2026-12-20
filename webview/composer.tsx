@@ -1,7 +1,11 @@
 import { useState, useEffect } from 'preact/hooks';
 import { effortLabel, getEffortOptions } from '../src/presentation/effort.js';
 import { Icon } from './icon.js';
-import { ExtensionMessageSchema, type WebviewMessage } from '../src/shared/protocol.js';
+import {
+  ExtensionMessageSchema,
+  type RepositoryPreferences,
+  type WebviewMessage,
+} from '../src/shared/protocol.js';
 import type {
   Conversation,
   Task,
@@ -12,6 +16,8 @@ import type {
 } from '../src/domain/session.js';
 
 interface Props {
+  preferences?: RepositoryPreferences;
+  allowSaveDefaults?: boolean;
   task?: Task;
   conversation?: Conversation;
   root: string;
@@ -33,6 +39,8 @@ function getPermissionLabel(provider: Provider): string {
 }
 
 export function Composer({
+  preferences,
+  allowSaveDefaults,
   task,
   conversation,
   root,
@@ -42,10 +50,18 @@ export function Composer({
   onCreate,
 }: Props) {
   const [draft, setDraft] = useState<Draft>(conversation?.draft ?? { text: '', attachments: [] });
-  const [provider, setProvider] = useState<Provider>(conversation?.provider ?? 'codex');
-  const [settings, setSettings] = useState<Settings>(
-    conversation?.settings ?? { model: '', permission: 'default' },
+  const [provider, setProvider] = useState<Provider>(
+    conversation?.provider ?? preferences?.provider ?? 'codex',
   );
+  const [settings, setSettings] = useState<Settings>(
+    conversation?.settings ?? preferences?.settings ?? { model: '', permission: 'default' },
+  );
+  const matchesDefaults =
+    preferences?.provider === provider &&
+    preferences.settings.model === settings.model &&
+    preferences.settings.effort === settings.effort &&
+    preferences.settings.permission === settings.permission;
+
   const [query, setQuery] = useState<string>();
   const [models, setModels] = useState<ModelOption[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
@@ -123,7 +139,11 @@ export function Composer({
             onChange={(event) => {
               const nextProvider = event.currentTarget.value as Provider;
               setProvider(nextProvider);
-              setSettings({ model: '', permission: 'default' });
+              setSettings(
+                preferences?.provider === nextProvider
+                  ? preferences.settings
+                  : { model: '', permission: 'default' },
+              );
             }}
           >
             <option value="claude">Claude Code</option>
@@ -205,6 +225,17 @@ export function Composer({
           </select>
         </label>
       </div>
+      {allowSaveDefaults && (
+        <div>
+          <button
+            disabled={matchesDefaults}
+            title="Use this agent, model, effort and permission mode for new conversations in this repository and its worktrees"
+            onClick={() => post({ type: 'savePreferences', root, provider, settings })}
+          >
+            {matchesDefaults ? 'Repository defaults saved' : 'Save as repository defaults'}
+          </button>
+        </div>
+      )}
       <div class="composer">
         {query !== undefined && (
           <div class="picker">

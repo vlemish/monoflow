@@ -8,9 +8,10 @@ export function workspaceChildren(
   parent: vscode.TreeItem | undefined,
   roots: string[],
   tasks: SidebarTask[],
+  repositoryRoot: (root: string) => string | undefined = (root) => root,
 ) {
   if (!parent) return createWorkspaceTreeItems();
-  if (parent.id === 'repositories') return createRepositoryTreeItems(roots, tasks);
+  if (parent.id === 'repositories') return createRepositoryTreeItems(roots, tasks, repositoryRoot);
 
   const root = parent.resourceUri?.fsPath;
   if (!root || !roots.includes(root)) return [];
@@ -32,7 +33,11 @@ function createWorkspaceTreeItems(): vscode.TreeItem[] {
   return [workspaceItem, repositories];
 }
 
-function createRepositoryTreeItems(roots: string[], tasks: SidebarTask[]): vscode.TreeItem[] {
+function createRepositoryTreeItems(
+  roots: string[],
+  tasks: SidebarTask[],
+  repositoryRoot: (root: string) => string | undefined,
+): vscode.TreeItem[] {
   return roots.map((root) => {
     const hasTasks = tasks.some((task) => task.root === root);
     const repositoryItem = new vscode.TreeItem(
@@ -42,7 +47,13 @@ function createRepositoryTreeItems(roots: string[], tasks: SidebarTask[]): vscod
     repositoryItem.id = 'repository:' + root;
     repositoryItem.resourceUri = vscode.Uri.file(root);
     repositoryItem.tooltip = root;
-    repositoryItem.iconPath = new vscode.ThemeIcon('repo');
+    const mainRoot = repositoryRoot(root);
+    const linked = mainRoot && mainRoot !== root;
+    if (linked) {
+      repositoryItem.description = 'Worktree of ' + basename(mainRoot);
+      repositoryItem.tooltip = root + '\nMain repository: ' + mainRoot;
+    }
+    repositoryItem.iconPath = new vscode.ThemeIcon(linked ? 'git-branch' : 'repo');
     repositoryItem.command = {
       command: 'monoflow.openPanel',
       title: 'Open folder',
