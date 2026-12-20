@@ -8,6 +8,7 @@ interface ActiveTurn {
   controller: AbortController;
   pendingDecisions: Map<string, (allow: boolean) => void>;
   root: string;
+  task: Task;
   conversation: Conversation;
   lastCheckpoint: number;
 }
@@ -48,9 +49,10 @@ export class Execution {
   constructor(
     private agents: Agents,
     private save: (task: Task) => Promise<void>,
-    private refresh: () => void,
+    private refresh: (statusChanged?: boolean) => void,
     private validateCheckout: (task: Task) => Promise<void>,
     private prepareDirectory?: (taskId: string) => Promise<string>,
+    private notifyApproval?: (task: Task, conversation: Conversation, approvalId: string) => void,
   ) {}
 
   busy(root: string) {
@@ -116,6 +118,7 @@ export class Execution {
       controller: new AbortController(),
       pendingDecisions: new Map(),
       root: task.git?.worktree ?? task.root,
+      task,
       conversation,
       lastCheckpoint: Date.now(),
     };
@@ -124,7 +127,7 @@ export class Execution {
     appendEntry(turn, { kind: EntryKind.User, text: draft.text, attachments: draft.attachments });
     conversation.draft = { text: '', attachments: [] };
     conversation.status = ConversationStatus.Running;
-    this.refresh();
+    this.refresh(true);
 
     return turn;
   }
@@ -220,13 +223,14 @@ export class Execution {
 
         const decision = allow ? 'Allowed once: ' : 'Denied: ';
         appendEntry(turn, { kind: EntryKind.Notice, text: decision + title });
-        this.refresh();
+        this.refresh(true);
         resolve(allow);
       });
 
       conversation.approvals.push({ id: approvalId, title, detail });
       conversation.status = ConversationStatus.Waiting;
-      this.refresh();
+      this.refresh(true);
+      this.notifyApproval?.(turn.task, conversation, approvalId);
     });
   }
 
@@ -250,7 +254,7 @@ export class Execution {
       conversation.status = ConversationStatus.Failed;
 
     this.activeTurns.delete(conversation.id);
-    this.refresh();
+    this.refresh(true);
   }
 }
 

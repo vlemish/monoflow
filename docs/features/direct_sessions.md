@@ -14,6 +14,7 @@ sources:
   - src/adapters/repositories.ts
   - src/adapters/repositoryPreferences.ts
   - src/extension.ts
+  - src/features/inputNotification.ts
   - webview/main.tsx
   - webview/composer.tsx
   - src/presentation/effort.ts
@@ -33,6 +34,8 @@ Choose **No repository** in New task or use the plus button on that sidebar grou
 In New task or New conversation, choose an agent, model, effort and permission mode, then select **Save as repository defaults**. VS Code stores these defaults in workspace state. Linked worktrees share defaults within this workspace. Existing conversations keep their settings.
 
 Expand a repository to open its active [tasks](task_management.md), sorted by most recent update. Select the repository itself to filter the workspace. Create a task with an optional name, comma-separated text or URL references and the first conversation. A task tab can add and switch between independent conversations. Dashboard rows target a specific conversation, even if another one in the same task is running.
+
+When a background conversation requests approval, select **Open conversation** in the VS Code notification. The action opens the requesting conversation while the request is pending. A visible conversation shows the request directly.
 
 The transcript follows incoming output at the bottom. Scroll up to read earlier messages and use **Jump to latest** to resume following. Matching command events within a turn share one expandable row. Assistant replies support Markdown with theme-aware syntax highlighting. Copy a code block from its header or copy the entire reply from the action below it.
 

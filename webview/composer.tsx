@@ -97,15 +97,28 @@ export function Composer({
   }
 
   useEffect(() => {
+    if (conversation && isActive) setDraft(conversation.draft);
     if (conversation?.status === 'failed' && !draft.text) setDraft(conversation.draft);
   }, [conversation?.status]);
 
   useEffect(() => {
     function receive(event: MessageEvent) {
-      if (!['attached', 'files', 'models', 'created', 'error'].includes(event.data?.type)) return;
+      if (
+        !['restoreDraft', 'attached', 'files', 'models', 'created', 'error'].includes(
+          event.data?.type,
+        )
+      )
+        return;
       const parsed = ExtensionMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const message = parsed.data;
+      if (
+        message.type === 'restoreDraft' &&
+        message.id === conversation?.id &&
+        !draft.text &&
+        !draft.attachments.length
+      )
+        setDraft(message.draft);
       if (message.type === 'created') onCreate?.();
       if (message.type === 'error') setCreating(false);
       if (message.type === 'models' && message.provider === provider && message.root === root)

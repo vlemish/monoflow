@@ -10,6 +10,7 @@ sources:
   - src/adapters/gitContext.ts
   - src/shared/gitWarning.ts
   - webview/git.tsx
+  - src/presentation/taskStatus.ts
   - src/presentation/taskFilters.ts
   - src/presentation/workspaceTree.ts
   - webview/main.tsx
@@ -24,6 +25,8 @@ sources:
 Choose **New task** in Workspace or run **Monoflow: New Task**. The plus action on a repository or worktree preselects its directory. Check the directory before starting the [direct session](direct_sessions.md). A blank name uses up to 70 characters from the first line of the trimmed prompt.
 
 Search matches part of a task name regardless of case. Combine it with a repository, archive state, conversation status and provider. Status and provider must match the same conversation. Each result opens that conversation. Reset shows active tasks across all repositories.
+
+The sidebar and Workspace summarize all conversations in each task, even when a filter hides some rows. Needs input takes priority, followed by failed, interrupted and running. Counts remain visible together. A task is idle when all conversations are idle.
 
 ## Git context
 

@@ -17,8 +17,8 @@ vi.mock('vscode', () => ({
 it('opens tasks by id under their exact repository and keeps repository filters', () => {
   const roots = ['/team/api', '/other/api', '/empty'];
   const tasks = [
-    { id: 'one', root: roots[0], title: 'Review', updated: 1 },
-    { id: 'two', root: roots[1], title: 'Review', updated: 2 },
+    { conversations: [], id: 'one', root: roots[0], title: 'Review', updated: 1 },
+    { conversations: [], id: 'two', root: roots[1], title: 'Review', updated: 2 },
   ];
   const [workspace, repositories] = workspaceChildren(undefined, roots, tasks);
   const [first, second, empty] = workspaceChildren(repositories, roots, tasks);
@@ -29,7 +29,7 @@ it('opens tasks by id under their exact repository and keeps repository filters'
   expect(empty.collapsibleState).toBe(0);
   expect(first.collapsibleState).toBe(1);
 
-  tasks.push({ id: 'three', root: roots[0], title: 'New task', updated: 3 });
+  tasks.push({ conversations: [], id: 'three', root: roots[0], title: 'New task', updated: 3 });
   const children = workspaceChildren(first, roots, tasks);
 
   expect(children.map((item) => item.command?.arguments)).toEqual([['three'], ['one']]);
@@ -41,8 +41,8 @@ it('opens tasks by id under their exact repository and keeps repository filters'
 it('identifies linked worktrees while keeping navigation and tasks local to each path', () => {
   const roots = ['/main', '/linked'];
   const tasks = [
-    { id: 'one', root: roots[0], title: 'Main task', updated: 1 },
-    { id: 'two', root: roots[1], title: 'Linked task', updated: 2 },
+    { conversations: [], id: 'one', root: roots[0], title: 'Main task', updated: 1 },
+    { conversations: [], id: 'two', root: roots[1], title: 'Linked task', updated: 2 },
   ];
   const [, repositories] = workspaceChildren(undefined, roots, tasks);
 
@@ -58,7 +58,9 @@ it('identifies linked worktrees while keeping navigation and tasks local to each
 
 it('hides archived tasks and exposes item actions on the correct nodes', () => {
   const roots = ['/repo'];
-  const tasks = [{ id: 'one', root: roots[0], title: 'Hidden', updated: 1, archived: true }];
+  const tasks = [
+    { conversations: [], id: 'one', root: roots[0], title: 'Hidden', updated: 1, archived: true },
+  ];
   const [, repositories] = workspaceChildren(undefined, roots, tasks);
   const [repository] = workspaceChildren(repositories, roots, tasks);
 
@@ -71,7 +73,9 @@ it('hides archived tasks and exposes item actions on the correct nodes', () => {
 });
 
 it('groups repository-free tasks separately and opens their filter', () => {
-  const tasks = [{ id: 'free', root: NO_REPOSITORY, title: 'Free task', updated: 1 }];
+  const tasks = [
+    { conversations: [], id: 'free', root: NO_REPOSITORY, title: 'Free task', updated: 1 },
+  ];
   const [, , noRepository] = workspaceChildren(undefined, [], tasks);
 
   expect(noRepository.id).toBe('no-repository');

@@ -152,3 +152,43 @@ it('uses the selected worktree and rechecks it before resuming a provider sessio
   expect(conversation.draft.text).toBe('Continue');
   expect(conversation.entries.at(-1)?.text).toBe('Wrong branch');
 });
+
+it('keeps two other repositories active when one approval is cancelled', async () => {
+  const tasks = ['/first', '/second', '/third'].map((root) =>
+    newTask({ ...taskStartOptions, root }),
+  );
+  const notify = vi.fn();
+  const agent: Agent = {
+    async *run(request) {
+      if (await request.approve('Write', request.root))
+        yield { type: AgentEventType.Delta, text: 'done' };
+    },
+    dispose() {},
+  };
+  const execution = new Execution(
+    { claude: agent, codex: agent },
+    async () => {},
+    () => {},
+    async () => {},
+    undefined,
+    notify,
+  );
+  const runs = tasks.map((task) => execution.start(task, task.conversations[0]));
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(3));
+
+  execution.stop(tasks[0].conversations[0].id);
+  await runs[0];
+
+  expect(tasks[0].conversations[0].status).toBe('interrupted');
+  for (const task of tasks.slice(1)) {
+    const conversation = task.conversations[0];
+    expect(conversation.status).toBe('waiting');
+    const approvalId = conversation.approvals[0].id;
+    expect(notify).toHaveBeenCalledWith(task, conversation, approvalId);
+    execution.answer(conversation.id, approvalId, true);
+  }
+
+  await Promise.all(runs);
+  expect(tasks.slice(1).map((task) => task.conversations[0].status)).toEqual(['idle', 'idle']);
+  expect(notify).toHaveBeenCalledTimes(3);
+});

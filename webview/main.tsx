@@ -8,6 +8,7 @@ import {
 import type { Task, Conversation } from '../src/domain/session.js';
 import { NO_REPOSITORY } from '../src/domain/session.constants.js';
 import './style.css';
+import { taskStatus } from '../src/presentation/taskStatus.js';
 import { filterTasks } from '../src/presentation/taskFilters.js';
 import { FilterBar, defaultFilters } from './filters.js';
 import { TranscriptMessages } from './transcript.js';
@@ -52,6 +53,32 @@ function composerRoot(task: Task) {
   return task.git?.worktree ?? '';
 }
 
+function Approvals({ task, conversation }: { task: Task; conversation: Conversation }) {
+  const target = { taskId: task.id, id: conversation.id };
+
+  return (
+    <>
+      {' '}
+      {conversation.approvals.map((approval) => (
+        <section key={approval.id} class="alert">
+          <strong>{approval.title}</strong>
+          <pre>{approval.detail}</pre>
+          <div class="actions">
+            {[false, true].map((allow) => (
+              <button
+                class={allow ? 'primary' : ''}
+                onClick={() => post({ type: 'answer', ...target, approvalId: approval.id, allow })}
+              >
+                {allow ? 'Allow once' : 'Deny'}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
 function Chat({
   task,
   conversation,
@@ -61,7 +88,6 @@ function Chat({
   conversation: Conversation;
   blocked: boolean;
 }) {
-  const target = { taskId: task.id, id: conversation.id };
   const changed = [...new Set(conversation.entries.flatMap((entry) => entry.files ?? []))];
   return (
     <>
@@ -89,22 +115,7 @@ function Chat({
           </div>
         )}
       </TranscriptScroll>
-      {conversation.approvals.map((approval) => (
-        <section key={approval.id} class="alert">
-          <strong>{approval.title}</strong>
-          <pre>{approval.detail}</pre>
-          <div class="actions">
-            {[false, true].map((allow) => (
-              <button
-                class={allow ? 'primary' : ''}
-                onClick={() => post({ type: 'answer', ...target, approvalId: approval.id, allow })}
-              >
-                {allow ? 'Allow once' : 'Deny'}
-              </button>
-            ))}
-          </div>
-        </section>
-      ))}
+      <Approvals task={task} conversation={conversation} />
       {task.archived ? (
         <p>Archived task. Restore to continue this conversation.</p>
       ) : (
@@ -229,7 +240,7 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
         >
           {task.conversations.map((item) => (
             <option value={item.id}>
-              {item.title} ({item.provider})
+              {item.title} ({item.provider}, {item.status})
             </option>
           ))}
         </select>
@@ -237,6 +248,7 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
       </div>
       {adding && !task.archived ? (
         <>
+          <Approvals task={task} conversation={conversation} />
           <h2>New conversation</h2>
           <Composer
             post={post}
@@ -279,7 +291,15 @@ const DASHBOARD_SECTIONS: DashboardSectionConfig[] = [
   },
 ];
 
-function DashboardSection({ section, tasks }: { section: DashboardSectionConfig; tasks: Task[] }) {
+function DashboardSection({
+  section,
+  tasks,
+  summaries,
+}: {
+  section: DashboardSectionConfig;
+  tasks: Task[];
+  summaries: Map<string, string>;
+}) {
   const rows = tasks.flatMap((task) =>
     task.conversations.filter(section.matches).map((conversation) => ({ task, conversation })),
   );
@@ -300,6 +320,7 @@ function DashboardSection({ section, tasks }: { section: DashboardSectionConfig;
               <strong>
                 {task.title}
                 {task.archived && ' · Archived'}
+                {summaries.has(task.id) && <small> {summaries.get(task.id)}</small>}
               </strong>
               <small>
                 {conversation.title} ({conversation.provider}, {name(task.root)})
@@ -327,6 +348,11 @@ function Dashboard({ data }: { data: Snapshot }) {
   const [refs, setRefs] = useState('');
   const [filters, setFilters] = useState({ ...defaultFilters, root: data.root ?? '' });
   const roots = [...new Set([...data.roots, ...data.tasks.map((task) => task.root)])];
+  const summaries = new Map(
+    data.tasks
+      .filter((task) => task.conversations.length > 1)
+      .map((task) => [task.id, taskStatus(task.conversations).label]),
+  );
   const list = filterTasks(data.tasks, filters);
 
   function startCreation() {
@@ -403,7 +429,12 @@ function Dashboard({ data }: { data: Snapshot }) {
         <p role="status">No tasks match these filters.</p>
       ) : (
         DASHBOARD_SECTIONS.map((section) => (
-          <DashboardSection key={section.title} section={section} tasks={list} />
+          <DashboardSection
+            key={section.title}
+            section={section}
+            tasks={list}
+            summaries={summaries}
+          />
         ))
       )}
     </main>
