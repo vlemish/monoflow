@@ -8,6 +8,16 @@ Use Node.js 22.19 or later and desktop VS Code 1.105 or later. Run `npm ci` and 
 
 Run `npm run watch` for incremental rebuilds. Reload the development window for extension changes or reopen the panel for webview changes.
 
+## Release
+
+In **Actions > Release Extension > Run workflow**, select a trusted branch and a version bump. From `1.2.3`, choose `patch` for `1.2.4`, `minor` for `1.3.0` or `major` for `2.0.0`.
+
+The default branch (`main`) publishes a stable release. Other branches publish GitHub pre-releases such as `1.2.4-beta.1`. Choose `patch` again to advance the beta counter. After merging a beta version into `main`, choose `patch` to release its stable version.
+
+After tests pass, the workflow commits both npm version files to the selected branch and pushes the commit and `v<version>` tag together. Repository rules must allow GitHub Actions to write both. If publication fails after the push, check the existing tag and any draft release before starting another bump.
+
+Download `monoflow-<version>.vsix` from [GitHub Releases](https://github.com/vlemish/monoflow/releases). In VS Code, run **Extensions: Install from VSIX...** and select the file, or run `code --install-extension monoflow-<version>.vsix` with the downloaded filename.
+
 ## Verification
 
 - `npm run check`, `npm run lint` and `npm run format:check` validate the source.
