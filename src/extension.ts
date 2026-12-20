@@ -15,11 +15,13 @@ import { storage } from './adapters/storage.js';
 import { Claude } from './adapters/claude.js';
 import { Codex } from './adapters/codex.js';
 import { resolveCodexExecutable } from './adapters/codexExecutable.js';
+import { createRunGuard } from './features/runGuard.js';
+import { notifyInput } from './features/inputNotification.js';
 import { Execution } from './features/execution.js';
 import { newTask, newConversation, recover, updateTask } from './features/tasks.js';
 import { readGitOptions, validateGitContext } from './adapters/gitContext.js';
 import { checkSelection, withGitContext } from './features/taskGit.js';
-import type { GitContext, Task } from './domain/session.js';
+import type { Conversation, GitContext, Task } from './domain/session.js';
 import { workspaceChildren } from './presentation/workspaceTree.js';
 import { WorkspaceContext } from './presentation/context.js';
 
@@ -84,7 +86,8 @@ export async function activate(context: vscode.ExtensionContext) {
   await loadRepositories();
 
   let timer: NodeJS.Timeout | undefined;
-  function refresh() {
+  function refresh(statusChanged = false) {
+    if (statusChanged) change.fire(undefined);
     if (timer) return;
     timer = setTimeout(() => {
       timer = undefined;
@@ -152,7 +155,77 @@ export async function activate(context: vscode.ExtensionContext) {
       await validateGitContext(root, task.git);
     },
     prepareDirectory,
+    (task, conversation, approvalId) => {
+      const view = views.get(task.id);
+      const selected = view?.id ?? task.conversations[0].id;
+      const action = 'Open conversation';
+      void notifyInput(task, conversation, approvalId, {
+        visible: !!view?.panel.visible && selected === conversation.id,
+        prompt: async (message) =>
+          (await vscode.window.showInformationMessage(message, action)) === action,
+        open: () => openTask(getTask(task.id), conversation.id),
+      }).catch((error) => vscode.window.showErrorMessage(String(error)));
+    },
   );
+
+  const guard = createRunGuard({
+    prepareDirectory,
+    async confirmConflict({ path, conflictingTaskTitle, conflictingConversationTitle }) {
+      const action = 'Run anyway';
+      const choice = await vscode.window.showWarningMessage(
+        'Another conversation is using this working directory.',
+        {
+          modal: true,
+          detail:
+            conflictingTaskTitle +
+            ' · ' +
+            conflictingConversationTitle +
+            '\n' +
+            path +
+            '\nConcurrent edits may overwrite each other.',
+        },
+        action,
+      );
+      return choice === action;
+    },
+  });
+
+  const starting = new Set<string>();
+
+  async function startRun(task: Task, conversation: Conversation) {
+    const git = task.git;
+    const draft = conversation.draft;
+    starting.add(conversation.id);
+    let dispatched = false;
+
+    try {
+      await guard.start(task, conversation, () => {
+        if (
+          task.archived ||
+          task.git !== git ||
+          pendingChanges.has(task.id) ||
+          draft !== conversation.draft
+        )
+          throw Error('Task or draft changed. Review it before sending again.');
+        dispatched = true;
+        return execution.start(task, conversation);
+      });
+    } finally {
+      starting.delete(conversation.id);
+      if (!dispatched) {
+        const view = views.get(task.id);
+        const message: ExtensionMessage = {
+          type: 'restoreDraft',
+          id: conversation.id,
+          draft: conversation.draft,
+        };
+        void view?.panel.webview.postMessage(message);
+        refresh();
+        await save(task);
+      }
+    }
+  }
+
   close = async () => {
     clearTimeout(timer);
     await execution.dispose();
@@ -348,7 +421,7 @@ export async function activate(context: vscode.ExtensionContext) {
         reply({ type: 'created' });
         change.fire(undefined);
         openTask(task, task.conversations[0].id);
-        if (!inspectOnly) return execution.start(task, task.conversations[0]);
+        if (!inspectOnly) return startRun(task, task.conversations[0]);
         refresh();
         return;
       }
@@ -363,7 +436,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const conversation = newConversation(message);
       task.conversations.push(conversation);
       openTask(task, conversation.id);
-      return execution.start(task, conversation);
+      return startRun(task, conversation);
     }
     return handleConversationAction(message, task);
   }
@@ -379,13 +452,14 @@ export async function activate(context: vscode.ExtensionContext) {
     if (message.type === 'stop') return execution.stop(conversation.id);
 
     const active = conversation.status === 'running' || conversation.status === 'waiting';
-    if (active && message.type === 'send') throw Error('Wait for this turn or stop it first.');
+    if ((active || starting.has(conversation.id)) && message.type === 'send')
+      throw Error('Wait for this turn or stop it first.');
 
     conversation.draft = message.draft;
     if (!active) conversation.settings = message.settings;
     if (message.type === 'save') return queueDraft(task);
 
-    return execution.start(task, conversation);
+    return startRun(task, conversation);
   }
 
   function openTask(task?: Task, id?: string, root?: string, createRequest?: number) {

@@ -7,6 +7,8 @@ sources:
   - src/extension.ts
   - src/adapters/codexExecutable.ts
   - src/features/execution.ts
+  - src/features/runGuard.ts
+  - src/features/inputNotification.ts
   - src/adapters/gitContext.ts
   - src/shared/gitWarning.ts
   - src/adapters/taskDirectory.ts
@@ -18,6 +20,8 @@ sources:
 # Conversation execution
 
 One turn runs per conversation. Independent conversations share a host coordinator, which routes decisions by conversation and approval ID. Stop denies unresolved requests. The coordinator saves the prompt before dispatch, the native session ID when known and the result after completion.
+
+Before starting a turn, the host compares the resolved working directory with active runs in this window, including runs waiting for input. Separate worktrees and separate private task directories do not conflict. **Run anyway** permits overlapping edits. Cancelling keeps the draft. Each run releases its own directory registration when it ends.
 
 For Git tasks, before provider dispatch, including session resume, the host checks the saved branch and worktree against Git. It verifies the checkout root, shared Git directory and current branch. Failed checks leave the prompt available for retry. A missing worktree never redirects execution to another directory. This check does not monitor changes during an active turn.
 

@@ -1,9 +1,10 @@
+import { taskStatus } from './taskStatus.js';
 import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import type { Task } from '../domain/session.js';
 import { NO_REPOSITORY } from '../domain/session.constants.js';
 
-type SidebarTask = Pick<Task, 'id' | 'root' | 'title' | 'updated' | 'archived'>;
+type SidebarTask = Pick<Task, 'id' | 'root' | 'title' | 'updated' | 'archived' | 'conversations'>;
 
 export function workspaceChildren(
   parent: vscode.TreeItem | undefined,
@@ -86,8 +87,11 @@ function createTaskTreeItems(root: string, tasks: SidebarTask[]): vscode.TreeIte
     .map((task) => {
       const taskItem = new vscode.TreeItem(task.title);
       taskItem.id = 'task:' + task.id;
-      taskItem.tooltip = task.title;
-      taskItem.iconPath = new vscode.ThemeIcon('comment-discussion');
+      const status = taskStatus(task.conversations);
+      taskItem.description = status.label;
+      taskItem.tooltip = task.title + '\n' + status.label;
+      taskItem.accessibilityInformation = { label: task.title + ', ' + status.label };
+      taskItem.iconPath = new vscode.ThemeIcon(status.icon);
       taskItem.contextValue = 'task';
       taskItem.command = { command: 'monoflow.openTask', title: 'Open task', arguments: [task.id] };
       return taskItem;

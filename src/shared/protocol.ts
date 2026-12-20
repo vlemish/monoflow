@@ -83,6 +83,7 @@ export const ExtensionMessageSchema = z.discriminatedUnion('type', [
     root: z.string(),
     models: z.array(modelOption),
   }),
+  z.strictObject({ type: z.literal('restoreDraft'), id: z.string(), draft }),
   z.strictObject({ type: z.literal('created') }),
   z.strictObject({ type: z.literal('acknowledge'), version }),
   z.strictObject({
