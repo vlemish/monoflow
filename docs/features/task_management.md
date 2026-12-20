@@ -28,6 +28,12 @@ Search matches part of a task name regardless of case. Combine it with a reposit
 
 The sidebar and Workspace summarize all conversations in each task, even when a filter hides some rows. Needs input takes priority, followed by failed, interrupted and running. Counts remain visible together. A task is idle when all conversations are idle.
 
+## Agent Explorer
+
+**Needs attention** lists waiting, failed and interrupted conversations in active tasks. Select a row to open that conversation, even if the task tab shows a different one. Selecting a regular task reopens the conversation selected in its open tab or the first conversation.
+
+Use the repository or worktree context menu to create a task from the keyboard. **No repository** offers the same action without a project directory.
+
 ## Git context
 
 Choose a local branch, comparison base and optional existing worktree. The form starts with the current branch. The base defaults to the target of origin/HEAD when available, then main, master, the current branch or the first available base. A branch’s upstream does not control the comparison base.
@@ -38,7 +44,7 @@ Choose **Inspection only** to save a task with its first prompt as a draft. No p
 
 Use **Actions** in Workspace or a task tab, or the sidebar task context menu. Rename changes the task title and leaves conversation titles intact. Finish or stop running and waiting conversations before archiving.
 
-Archived tasks disappear from the sidebar and the default Workspace view. Select **Archived** or **All tasks** to read their histories. Restore a task to resume conversations or start a new one. The [session catalog](../components/session_catalog.md) preserves session identifiers, histories and drafts through these changes.
+Expand **Archived tasks** in the sidebar to read a task or restore it from its context menu. In Workspace, select **Archived** or **All tasks** to read archived histories. Restore a task to resume conversations or start a new one. The [session catalog](../components/session_catalog.md) preserves session identifiers, histories and drafts through these changes.
 
 ## Legacy Memento implementation
 

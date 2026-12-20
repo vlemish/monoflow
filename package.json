@@ -70,6 +70,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "monoflow.newTask",
+          "when": "view == monoflow.tasks",
+          "group": "navigation"
+        },
+        {
           "command": "monoflow.refreshRepositories",
           "when": "view == monoflow.tasks",
           "group": "navigation"
@@ -79,7 +84,12 @@
         {
           "command": "monoflow.newTask",
           "when": "view == monoflow.tasks && (viewItem == repository || viewItem == noRepositoryGroup)",
-          "group": "inline"
+          "group": "task"
+        },
+        {
+          "command": "monoflow.newTask",
+          "when": "view == monoflow.tasks && (viewItem == repository || viewItem == noRepositoryGroup)",
+          "group": "inline@1"
         },
         {
           "command": "monoflow.renameTask",
@@ -89,6 +99,16 @@
         {
           "command": "monoflow.archiveTask",
           "when": "view == monoflow.tasks && viewItem == task",
+          "group": "task"
+        },
+        {
+          "command": "monoflow.restoreTask",
+          "when": "view == monoflow.tasks && viewItem == archivedTask",
+          "group": "inline"
+        },
+        {
+          "command": "monoflow.restoreTask",
+          "when": "view == monoflow.tasks && viewItem == archivedTask",
           "group": "task"
         }
       ],
@@ -99,6 +119,10 @@
         },
         {
           "command": "monoflow.archiveTask",
+          "when": "false"
+        },
+        {
+          "command": "monoflow.restoreTask",
           "when": "false"
         }
       ]
@@ -130,6 +154,12 @@
         "command": "monoflow.archiveTask",
         "title": "Archive Task",
         "category": "Monoflow"
+      },
+      {
+        "command": "monoflow.restoreTask",
+        "title": "Restore Task",
+        "category": "Monoflow",
+        "icon": "$(history)"
       }
     ]
   },
