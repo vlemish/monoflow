@@ -161,7 +161,7 @@ export function Composer({
             {models.map((model) => (
               <option value={model.id}>
                 {model.id}
-                {model.isDefault ? ' · Default' : ''}
+                {model.isDefault ? ' (default)' : ''}
               </option>
             ))}
           </datalist>
@@ -242,7 +242,7 @@ export function Composer({
             }
           >
             {attachment.path}
-            {attachment.line ? ' · ' + attachment.line : ''} ×
+            {attachment.line ? ':' + attachment.line : ''} ×
           </button>
         ))}
         <textarea

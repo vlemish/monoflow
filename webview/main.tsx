@@ -79,16 +79,19 @@ function TaskView({ task, conversationId }: { task: Task; conversationId?: strin
         <div>
           <h1>{task.title}</h1>
           <small>
-            {name(task.root)}{' '}
-            {task.references.map((ref) =>
-              /^https?:\/\//i.test(ref) ? (
-                <button class="link" onClick={() => post({ type: 'link', url: ref })}>
-                  {ref} ↗
-                </button>
-              ) : (
-                ' · ' + ref
-              ),
-            )}
+            {name(task.root)}
+            {task.references.map((ref) => (
+              <>
+                {', '}
+                {/^https?:\/\//i.test(ref) ? (
+                  <button class="link" onClick={() => post({ type: 'link', url: ref })}>
+                    {ref} ↗
+                  </button>
+                ) : (
+                  ref
+                )}
+              </>
+            ))}
           </small>
         </div>
         <button
@@ -116,7 +119,7 @@ function TaskView({ task, conversationId }: { task: Task; conversationId?: strin
         >
           {task.conversations.map((item) => (
             <option value={item.id}>
-              {item.title} · {item.provider}
+              {item.title} ({item.provider})
             </option>
           ))}
         </select>
@@ -177,7 +180,7 @@ function DashboardSection({ section, tasks }: { section: DashboardSectionConfig;
           <span>
             <strong>{task.title}</strong>
             <small>
-              {conversation.title} · {conversation.provider} · {name(task.root)}
+              {conversation.title} ({conversation.provider}, {name(task.root)})
             </small>
           </span>
           <span class={'badge ' + conversation.status}>{conversation.status}</span>
@@ -221,7 +224,7 @@ function Dashboard({ data }: { data: Snapshot }) {
           References
           <input
             value={refs}
-            placeholder="Optional · ticket, URL or custom ID, separated by commas"
+            placeholder="Optional tickets, URLs or custom IDs, separated by commas"
             onInput={(event) => setRefs(event.currentTarget.value)}
           />
         </label>
