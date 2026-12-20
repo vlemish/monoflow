@@ -24,6 +24,7 @@ import type {
 import { NO_REPOSITORY } from '../src/domain/session.constants.js';
 
 interface Props {
+  providerAvailability?: Record<Provider, boolean>;
   preferences?: RepositoryPreferences;
   allowSaveDefaults?: boolean;
   task?: Task;
@@ -45,6 +46,7 @@ function getSubmitLabel(conversation?: Conversation): string {
 }
 
 export function Composer({
+  providerAvailability,
   preferences,
   allowSaveDefaults,
   task,
@@ -65,6 +67,10 @@ export function Composer({
   const [settings, setSettings] = useState<Settings>(
     conversation?.settings ?? preferences?.settings ?? { model: '', permission: 'default' },
   );
+  const unavailable = providerAvailability?.[provider] === false;
+  const inspectionOnly = !task && git && !git.worktree;
+  const waitingForCheck = !task && !providerAvailability;
+  const cannotStart = !inspectionOnly && (unavailable || waitingForCheck);
   const matchesDefaults =
     preferences?.provider === provider &&
     preferences.settings.model === settings.model &&
@@ -134,8 +140,8 @@ export function Composer({
 
   useEffect(() => {
     setModels([]);
-    if (root && !blocked) post({ type: 'models', root, provider });
-  }, [root, provider, blocked]);
+    if (root && !blocked && !cannotStart) post({ type: 'models', root, provider });
+  }, [root, provider, blocked, cannotStart]);
 
   function searchFiles(queryValue?: string) {
     if (blocked || !root || root === NO_REPOSITORY) queryValue = undefined;
@@ -145,7 +151,7 @@ export function Composer({
   }
 
   function send() {
-    if (creating || isActive || blocked || !draft.text.trim()) return;
+    if (creating || isActive || blocked || cannotStart || !draft.text.trim()) return;
     const payload = { draft, settings, provider };
     if (!task) {
       setCreating(true);
@@ -183,6 +189,13 @@ export function Composer({
             <option value="codex">Codex</option>
           </select>
         </label>
+      )}
+      {waitingForCheck && <small role="status">Checking provider availability…</small>}
+      {unavailable && !inspectionOnly && (
+        <div role="status">
+          The selected CLI is unavailable. Choose another agent or check its executable path.{' '}
+          <button onClick={() => post({ type: 'refreshProviders' })}>Check again</button>
+        </div>
       )}
       <div class="row">
         <label>
@@ -370,13 +383,11 @@ export function Composer({
           ) : (
             <button
               class="primary"
-              disabled={creating || blocked || !draft.text.trim()}
+              disabled={creating || blocked || cannotStart || !draft.text.trim()}
               onClick={send}
             >
               <Icon name="send" />{' '}
-              {!task && git && !git.worktree
-                ? 'Create for inspection'
-                : getSubmitLabel(conversation)}
+              {inspectionOnly ? 'Create for inspection' : getSubmitLabel(conversation)}
             </button>
           )}
         </div>

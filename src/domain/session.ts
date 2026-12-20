@@ -60,6 +60,7 @@ export const approval = z.strictObject({ id: z.string(), title: z.string(), deta
 export const conversation = z.strictObject({
   id: z.string(),
   title: z.string(),
+  completedAt: z.optional(z.number()),
   provider,
   settings,
   draft,

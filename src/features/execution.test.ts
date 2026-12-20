@@ -52,6 +52,8 @@ it('isolates approvals, interrupts and drafts for simultaneous turns', async () 
 
   expect(firstConversation.status).toBe('interrupted');
   expect(secondConversation.status).toBe('idle');
+  expect(secondConversation.completedAt).toEqual(expect.any(Number));
+  expect(firstConversation.completedAt).toBeUndefined();
   expect(secondConversation.entries.at(-1)?.text).toBe('ok');
   expect(execution.busy(task.root)).toBe(false);
 });
@@ -82,6 +84,7 @@ it('coalesces adjacent deltas, separates tool output, and saves the session id',
 
   await execution.start(task, conversation);
 
+  expect(conversation.completedAt).toEqual(expect.any(Number));
   expect(conversation.sessionId).toBe(sessionId);
   expect(savedSessionIds).toContain(sessionId);
   expect(conversation.entries.map((entry) => [entry.kind, entry.text])).toEqual([
@@ -115,6 +118,7 @@ it('keeps failed prompt for retry', async () => {
   await execution.start(task, conversation);
 
   expect(conversation.status).toBe('failed');
+  expect(conversation.completedAt).toBeUndefined();
   expect(conversation.draft.text).toBe('Hello');
 });
 
@@ -149,6 +153,7 @@ it('uses the selected worktree and rechecks it before resuming a provider sessio
   expect(directories).toEqual(['/linked']);
   expect(conversation.sessionId).toBe('native-session');
   expect(conversation.status).toBe('failed');
+  expect(conversation.completedAt).toEqual(expect.any(Number));
   expect(conversation.draft.text).toBe('Continue');
   expect(conversation.entries.at(-1)?.text).toBe('Wrong branch');
 });

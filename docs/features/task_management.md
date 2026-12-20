@@ -10,6 +10,9 @@ sources:
   - src/adapters/gitContext.ts
   - src/shared/gitWarning.ts
   - webview/git.tsx
+  - src/presentation/dashboard.ts
+  - src/adapters/providerAvailability.ts
+  - webview/composer.tsx
   - src/presentation/taskStatus.ts
   - src/presentation/taskFilters.ts
   - src/presentation/workspaceTree.ts
@@ -33,6 +36,12 @@ The sidebar and Workspace summarize all conversations in each task, even when a 
 **Needs attention** lists waiting, failed and interrupted conversations in active tasks. Select a row to open that conversation, even if the task tab shows a different one. Selecting a regular task reopens the conversation selected in its open tab or the first conversation.
 
 Use the repository or worktree context menu to create a task from the keyboard. **No repository** offers the same action without a project directory.
+
+## Workspace dashboard
+
+Each row opens its conversation. A task can appear in both **Needs attention** and **Running tasks**. After filtering, **Recently completed** shows up to ten idle conversations ordered by their last successful turn. **Other idle conversations** includes older results, drafts and sessions without a recorded completion time.
+
+**Provider availability** checks the local Codex and Claude Code executables when Workspace loads. **Refresh** repeats the check. Authentication, quota and service health are outside this check. New task blocks starting an unavailable agent. Select another agent or use **Check again** after installation. Inspection-only creation remains available.
 
 ## Git context
 

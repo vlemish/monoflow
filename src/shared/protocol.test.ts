@@ -61,3 +61,18 @@ it('validates repository defaults without accepting a draft or arbitrary permiss
     }),
   ).toMatchObject({ preferences: [defaults] });
 });
+
+it('accepts a provider refresh and requires both results when availability is known', () => {
+  const snapshot = { type: 'snapshot', tasks: [], roots: [] };
+  const providerAvailability = { codex: true, claude: false };
+
+  expect(WebviewMessageSchema.safeParse({ type: 'refreshProviders' }).success).toBe(true);
+  expect(ExtensionMessageSchema.safeParse(snapshot).success).toBe(true);
+  expect(ExtensionMessageSchema.parse({ ...snapshot, providerAvailability })).toMatchObject({
+    providerAvailability,
+  });
+  expect(
+    ExtensionMessageSchema.safeParse({ ...snapshot, providerAvailability: { codex: true } })
+      .success,
+  ).toBe(false);
+});
