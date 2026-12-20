@@ -316,8 +316,17 @@ details {
   position: relative;
   padding: 8px;
 }
-.composer:focus-within {
+.composer:has(> textarea:focus) {
   border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.composer > textarea:focus-visible {
+  outline: 0;
+  outline-offset: 0;
+}
+.composer > textarea {
+  display: block;
+  margin-bottom: 4px;
 }
 textarea {
   resize: vertical;
