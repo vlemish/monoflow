@@ -11,6 +11,7 @@ import { filterTasks } from '../src/presentation/taskFilters.js';
 import { FilterBar, defaultFilters } from './filters.js';
 import { TranscriptMessages } from './transcript.js';
 import { TranscriptScroll } from './scroll.js';
+import { GitSelectors, useGit } from './git.js';
 import { Composer } from './composer.js';
 import { Icon } from './icon.js';
 
@@ -44,7 +45,15 @@ function TaskActions({ task }: { task: Task }) {
   );
 }
 
-function Chat({ task, conversation }: { task: Task; conversation: Conversation }) {
+function Chat({
+  task,
+  conversation,
+  blocked,
+}: {
+  task: Task;
+  conversation: Conversation;
+  blocked: boolean;
+}) {
   const target = { taskId: task.id, id: conversation.id };
   const changed = [...new Set(conversation.entries.flatMap((entry) => entry.files ?? []))];
   return (
@@ -55,7 +64,10 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
           <details>
             <summary>Referenced files ({changed.length})</summary>
             {changed.map((path) => (
-              <button class="link" onClick={() => post({ type: 'file', path, root: task.root })}>
+              <button
+                class="link"
+                onClick={() => post({ type: 'file', path, root: task.git?.worktree ?? '' })}
+              >
                 {path} ↗
               </button>
             ))}
@@ -89,7 +101,13 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
       {task.archived ? (
         <p>Archived task. Restore to continue this conversation.</p>
       ) : (
-        <Composer post={post} root={task.root} task={task} conversation={conversation} />
+        <Composer
+          post={post}
+          blocked={blocked}
+          root={task.git?.worktree ?? ''}
+          task={task}
+          conversation={conversation}
+        />
       )}
     </>
   );
@@ -99,6 +117,12 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
   const conversationId = data.id;
   const conversation =
     task.conversations.find((item) => item.id === conversationId) ?? task.conversations[0];
+  const context = useGit(task.root, post, task.git);
+  const [editing, setEditing] = useState(false);
+  const busy = task.conversations.some(
+    (item) => item.status === 'running' || item.status === 'waiting',
+  );
+  const blocked = !!context.warning || editing;
   const [adding, setAdding] = useState(false);
   useEffect(() => setAdding(false), [conversation.id, task.archived]);
   return (
@@ -125,6 +149,7 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
         <TaskActions task={task} />
         {!task.archived && (
           <button
+            disabled={blocked && !adding}
             title={adding ? 'Cancel new conversation' : 'Add conversation'}
             aria-label={adding ? 'Cancel new conversation' : 'Add conversation'}
             onClick={() => setAdding(!adding)}
@@ -139,6 +164,50 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
           </button>
         )}
       </header>
+      <section class="git-summary">
+        <div class="row">
+          {task.git && (
+            <span title={task.git.worktree}>
+              {task.git.branch} → {task.git.base} ·{' '}
+              {task.git.worktree ? name(task.git.worktree) : 'Inspection only'}
+            </span>
+          )}
+          {!task.archived && (
+            <button
+              disabled={busy}
+              onClick={() => {
+                context.setDraft(undefined);
+                setEditing(!editing);
+                if (!editing) context.refresh();
+              }}
+            >
+              {editing ? 'Cancel' : 'Change Git context'}
+            </button>
+          )}
+          {!editing && <button onClick={context.refresh}>Refresh</button>}
+        </div>
+        {editing && (
+          <>
+            <GitSelectors state={context} />
+            <button
+              class="primary"
+              disabled={!!context.problem || busy}
+              onClick={() => {
+                if (!context.git || context.problem) return;
+                post({ type: 'changeGit', taskId: task.id, git: context.git });
+                setEditing(false);
+              }}
+            >
+              Save Git context
+            </button>
+          </>
+        )}
+        {!editing && context.warning && (
+          <p role="status" class="alert">
+            {context.warning}
+          </p>
+        )}
+      </section>
       <div class="row">
         <select
           aria-label="Conversation"
@@ -161,14 +230,16 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
           <h2>New conversation</h2>
           <Composer
             post={post}
-            root={task.root}
+            root={task.git?.worktree ?? ''}
+            repository={task.root}
+            blocked={blocked}
             task={task}
             preferences={data.preferences?.find((item) => item.root === task.root)}
             allowSaveDefaults={data.roots.includes(task.root)}
           />
         </>
       ) : (
-        <Chat key={conversation.id} task={task} conversation={conversation} />
+        <Chat blocked={blocked} key={conversation.id} task={task} conversation={conversation} />
       )}
     </main>
   );
@@ -237,6 +308,7 @@ function Dashboard({ data }: { data: Snapshot }) {
   const [creating, setCreating] = useState(!!data.createRequest);
   const [selectedRoot, setRoot] = useState(data.root ?? data.roots[0] ?? '');
   const root = data.roots.includes(selectedRoot) ? selectedRoot : (data.roots[0] ?? '');
+  const context = useGit(creating ? root : '', post);
   const [title, setTitle] = useState('');
   const [refs, setRefs] = useState('');
   const [filters, setFilters] = useState({ ...defaultFilters, root: data.root ?? '' });
@@ -263,6 +335,7 @@ function Dashboard({ data }: { data: Snapshot }) {
             ))}
           </select>
         </label>
+        <GitSelectors state={context} />
         <label>
           Task name
           <input
@@ -283,7 +356,10 @@ function Dashboard({ data }: { data: Snapshot }) {
           key={root}
           preferences={data.preferences?.find((item) => item.root === root)}
           allowSaveDefaults
-          root={root}
+          root={context.git?.worktree ?? ''}
+          repository={root}
+          git={context.git}
+          blocked={!!context.problem}
           post={post}
           title={title}
           references={refs.split(',')}

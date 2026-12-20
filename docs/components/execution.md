@@ -7,6 +7,8 @@ sources:
   - src/extension.ts
   - src/adapters/codexExecutable.ts
   - src/features/execution.ts
+  - src/adapters/gitContext.ts
+  - src/shared/gitWarning.ts
   - src/adapters/codex.ts
   - src/adapters/codex.protocol.ts
   - src/adapters/codex.test.ts
@@ -15,6 +17,8 @@ sources:
 # Conversation execution
 
 One turn runs per conversation. Independent conversations share a host coordinator, which routes decisions by conversation and approval ID. Stop denies unresolved requests. The coordinator saves the prompt before dispatch, the native session ID when known and the result after completion.
+
+Before provider dispatch, including session resume, the host checks the saved branch and worktree against Git. It verifies the checkout root, shared Git directory and current branch. Failed checks leave the prompt available for retry. A missing worktree never redirects execution to another directory. This check does not monitor changes during an active turn.
 
 At activation, an explicit `monoflow.codexExecutable` wins, including the literal `codex`. With an empty setting Monoflow checks the installed `openai.chatgpt` binary for the host platform and architecture. If unavailable, it uses `codex` on PATH.
 

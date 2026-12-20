@@ -51,10 +51,10 @@ export function catalog(databasePath: string) {
       .prepare(
         `
       INSERT INTO tasks VALUES (?,?,?,1)
-      ON CONFLICT(id) DO UPDATE SET body=excluded.body, revision=revision+1 WHERE revision=?
+      ON CONFLICT(id) DO UPDATE SET root=excluded.root, body=excluded.body, revision=revision+1 WHERE revision=?
     `,
       )
-      .run(task.id, task.root, JSON.stringify(task), revision);
+      .run(task.id, task.git?.repositoryRoot ?? task.root, JSON.stringify(task), revision);
 
     if (!result.changes) throw Error('Task changed in another window. Reload before continuing.');
     revisions.set(task.id, revision + 1);

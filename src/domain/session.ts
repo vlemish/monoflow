@@ -75,10 +75,20 @@ export const conversation = z.strictObject({
   approvals: z.array(approval),
 });
 
+export const gitContext = z.strictObject({
+  repositoryRoot: z.string(),
+  branch: z.string(),
+  base: z.string(),
+  worktree: z.optional(z.string()),
+});
+
+export type GitContext = z.infer<typeof gitContext>;
+
 export const task = z.strictObject({
   id: z.string(),
   title: z.string(),
   root: z.string(),
+  git: z.optional(gitContext),
   references: z.array(z.string()),
   updated: z.number(),
   archived: z.optional(z.boolean()),

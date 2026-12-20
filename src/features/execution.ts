@@ -49,6 +49,7 @@ export class Execution {
     private agents: Agents,
     private save: (task: Task) => Promise<void>,
     private refresh: () => void,
+    private validateCheckout: (task: Task) => Promise<void>,
   ) {}
 
   busy(root: string) {
@@ -113,7 +114,7 @@ export class Execution {
       id: randomUUID(),
       controller: new AbortController(),
       pendingDecisions: new Map(),
-      root: task.root,
+      root: task.git?.worktree ?? task.root,
       conversation,
       lastCheckpoint: Date.now(),
     };
@@ -133,11 +134,13 @@ export class Execution {
       controller: { signal },
     } = turn;
     signal.throwIfAborted();
+    await this.validateCheckout(task);
+    signal.throwIfAborted();
 
     const agent = this.agents[conversation.provider];
     const events = agent.run({
       id: conversation.id,
-      root: task.root,
+      root: turn.root,
       sessionId: conversation.sessionId,
       prompt: buildPrompt(task, draft),
       settings: conversation.settings,

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { catalog } from '../adapters/catalog.js';
 import { newConversation, newTask, recover, updateTask } from './tasks.js';
+import { checkSelection, withGitContext } from './taskGit.js';
 import { fake } from '../adapters/fake.js';
 
 const input = {
@@ -149,4 +150,50 @@ it('blocks archiving tasks with active conversations', () => {
   expect(() => updateTask(task, { type: 'archive' })).toThrow(/active conversations/);
   task.conversations[0].status = 'waiting';
   expect(() => updateTask(task, { type: 'archive' })).toThrow(/active conversations/);
+});
+
+it('keeps an inspection draft and Git association indexed by the main repository across reloads', () => {
+  const database = catalog(':memory:');
+  const git = { repositoryRoot: '/main', branch: 'feature/auth', base: 'origin/main' };
+  const task = newTask({
+    ...input,
+    root: '/linked',
+    references: [],
+    draft: { text: 'Fix', attachments: [] },
+    git,
+  });
+  try {
+    database.save(task);
+    const [restored] = database.list(['/main']);
+
+    expect(restored.git).toEqual(git);
+    expect(restored.root).toBe('/linked');
+    expect(restored.conversations[0].draft.text).toBe('Fix');
+    expect(restored.conversations[0].entries).toEqual([]);
+  } finally {
+    database.close();
+  }
+});
+
+it('allows inspection without a checkout and guards reassignment during a turn', () => {
+  const task = createTestTask();
+  const git = { repositoryRoot: task.root, branch: 'topic', base: 'main' };
+  const options = {
+    root: task.root,
+    repositoryRoot: task.root,
+    branches: ['topic', 'main'],
+    bases: ['main'],
+    worktrees: [{ path: task.root, branch: 'main' }],
+  };
+
+  checkSelection(git, options);
+  const inspection = withGitContext(task, git);
+  expect(inspection.git).toEqual(git);
+  expect(() => checkSelection({ ...git, worktree: task.root }, options)).toThrow('expects topic');
+  expect(() => checkSelection({ ...git, base: 'missing' }, options)).toThrow('comparison base');
+
+  inspection.conversations[0].status = 'waiting';
+  expect(() => withGitContext(inspection, { ...git, branch: 'main', worktree: task.root })).toThrow(
+    'Stop active',
+  );
 });

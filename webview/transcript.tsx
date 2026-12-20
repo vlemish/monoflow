@@ -17,7 +17,7 @@ interface TranscriptProps {
 export function TranscriptMessages({ task, conversation, post }: TranscriptProps) {
   const entries = groupTranscriptEntries(conversation.entries);
   const openFile = (path: string, line?: number) =>
-    post({ type: 'file', path, line, root: task.root });
+    post({ type: 'file', path, line, root: task.git?.worktree ?? '' });
 
   return (
     <div class="transcript-messages">

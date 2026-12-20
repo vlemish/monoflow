@@ -23,7 +23,12 @@ function createExecution(
   agent: Agent,
   save: (task: ReturnType<typeof createTask>) => Promise<void>,
 ) {
-  return new Execution({ claude: agent, codex: agent }, save, () => {});
+  return new Execution(
+    { claude: agent, codex: agent },
+    save,
+    () => {},
+    async () => {},
+  );
 }
 
 it('reopens history and separate drafts after restart and resumes only on explicit send', async () => {
