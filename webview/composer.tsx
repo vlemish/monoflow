@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'preact/hooks';
+import { effortLabel, getEffortOptions } from '../src/presentation/effort.js';
 import { Icon } from './icon.js';
 import { ExtensionMessageSchema, type WebviewMessage } from '../src/shared/protocol.js';
 import type {
@@ -31,18 +32,6 @@ function getPermissionLabel(provider: Provider): string {
   return 'Workspace write';
 }
 
-function availableEfforts(models: ModelOption[], modelId: string) {
-  const selectedModel = models.find((model) => (modelId ? model.id === modelId : model.isDefault));
-
-  return selectedModel?.efforts ?? [];
-}
-
-function effortLabel(value: string) {
-  if (value === 'xhigh') return 'Extra high';
-
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
 export function Composer({
   task,
   conversation,
@@ -61,7 +50,9 @@ export function Composer({
   const [models, setModels] = useState<ModelOption[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
   const isActive = conversation?.status === 'waiting' || conversation?.status === 'running';
-  const effortOptions = availableEfforts(models, settings.model);
+  const { levels: effortOptions, defaultLabel } = getEffortOptions(models, settings.model);
+  const defaultModel = models.find((model) => model.isDefault);
+  const inheritedModel = defaultModel?.resolvedModel ?? defaultModel?.id;
 
   function updateDraft(nextDraft: Draft, nextSettings = settings) {
     setDraft(nextDraft);
@@ -147,10 +138,14 @@ export function Composer({
             disabled={isActive}
             list="available-models"
             value={settings.model}
-            placeholder="Default"
+            placeholder={
+              inheritedModel && inheritedModel !== 'default'
+                ? `${inheritedModel} (default)`
+                : 'Default'
+            }
             onInput={(event) => {
               const model = event.currentTarget.value;
-              const supported = availableEfforts(models, model);
+              const supported = getEffortOptions(models, model).levels;
               const effort = supported.includes(settings.effort ?? '')
                 ? settings.effort
                 : undefined;
@@ -181,7 +176,7 @@ export function Composer({
               updateDraft(draft, { ...settings, effort: event.currentTarget.value || undefined })
             }
           >
-            <option value="">Default</option>
+            <option value="">{defaultLabel}</option>
             {settings.effort && !effortOptions.includes(settings.effort) && (
               <option value={settings.effort} disabled>
                 {effortLabel(settings.effort)}
