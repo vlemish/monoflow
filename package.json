@@ -74,6 +74,33 @@
           "when": "view == monoflow.tasks",
           "group": "navigation"
         }
+      ],
+      "view/item/context": [
+        {
+          "command": "monoflow.newTask",
+          "when": "view == monoflow.tasks && viewItem == repository",
+          "group": "inline"
+        },
+        {
+          "command": "monoflow.renameTask",
+          "when": "view == monoflow.tasks && viewItem == task",
+          "group": "task"
+        },
+        {
+          "command": "monoflow.archiveTask",
+          "when": "view == monoflow.tasks && viewItem == task",
+          "group": "task"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "monoflow.renameTask",
+          "when": "false"
+        },
+        {
+          "command": "monoflow.archiveTask",
+          "when": "false"
+        }
       ]
     },
     "commands": [
@@ -86,6 +113,22 @@
       {
         "command": "monoflow.openPanel",
         "title": "Open Panel",
+        "category": "Monoflow"
+      },
+      {
+        "command": "monoflow.newTask",
+        "title": "New Task",
+        "category": "Monoflow",
+        "icon": "$(add)"
+      },
+      {
+        "command": "monoflow.renameTask",
+        "title": "Rename Task",
+        "category": "Monoflow"
+      },
+      {
+        "command": "monoflow.archiveTask",
+        "title": "Archive Task",
         "category": "Monoflow"
       }
     ]

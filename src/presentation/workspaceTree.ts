@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import type { Task } from '../domain/session.js';
 
-type SidebarTask = Pick<Task, 'id' | 'root' | 'title' | 'updated'>;
+type SidebarTask = Pick<Task, 'id' | 'root' | 'title' | 'updated' | 'archived'>;
 
 export function workspaceChildren(
   parent: vscode.TreeItem | undefined,
@@ -39,7 +39,7 @@ function createRepositoryTreeItems(
   repositoryRoot: (root: string) => string | undefined,
 ): vscode.TreeItem[] {
   return roots.map((root) => {
-    const hasTasks = tasks.some((task) => task.root === root);
+    const hasTasks = tasks.some((task) => task.root === root && !task.archived);
     const repositoryItem = new vscode.TreeItem(
       basename(root),
       hasTasks ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None,
@@ -54,6 +54,7 @@ function createRepositoryTreeItems(
       repositoryItem.tooltip = root + '\nMain repository: ' + mainRoot;
     }
     repositoryItem.iconPath = new vscode.ThemeIcon(linked ? 'git-branch' : 'repo');
+    repositoryItem.contextValue = 'repository';
     repositoryItem.command = {
       command: 'monoflow.openPanel',
       title: 'Open folder',
@@ -65,13 +66,14 @@ function createRepositoryTreeItems(
 
 function createTaskTreeItems(root: string, tasks: SidebarTask[]): vscode.TreeItem[] {
   return tasks
-    .filter((task) => task.root === root)
+    .filter((task) => task.root === root && !task.archived)
     .sort((firstTask, secondTask) => secondTask.updated - firstTask.updated)
     .map((task) => {
       const taskItem = new vscode.TreeItem(task.title);
       taskItem.id = 'task:' + task.id;
       taskItem.tooltip = task.title;
       taskItem.iconPath = new vscode.ThemeIcon('comment-discussion');
+      taskItem.contextValue = 'task';
       taskItem.command = { command: 'monoflow.openTask', title: 'Open task', arguments: [task.id] };
       return taskItem;
     });

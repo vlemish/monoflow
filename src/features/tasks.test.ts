@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { catalog } from '../adapters/catalog.js';
-import { newConversation, newTask, recover } from './tasks.js';
+import { newConversation, newTask, recover, updateTask } from './tasks.js';
 import { fake } from '../adapters/fake.js';
 
 const input = {
@@ -83,4 +83,70 @@ it('persists drafts, scopes roots, invalidates approvals and rejects stale saves
     secondCatalog.close();
     rmSync(directory, { recursive: true });
   }
+});
+
+it('roundtrips task lifecycle while preserving conversation history and drafts', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'monoflow-'));
+  const path = join(directory, 'tasks.db');
+  const taskCatalog = catalog(path);
+
+  try {
+    const task = createTestTask();
+    task.conversations[0].entries.push({ kind: 'user', text: 'Fix', turn: 'turn-1' });
+    task.conversations[0].sessionId = 'session-1';
+    task.conversations[0].draft.text = 'next prompt';
+    const secondConversation = newConversation({
+      type: 'add',
+      taskId: task.id,
+      provider: 'codex',
+      settings: input.settings,
+      draft: { text: 'Review', attachments: [] },
+    });
+    secondConversation.sessionId = 'session-2';
+    secondConversation.entries.push({ kind: 'assistant', text: 'Reviewed', turn: 'turn-2' });
+    task.conversations.push(secondConversation);
+
+    const renamed = updateTask(task, { type: 'rename', title: '  Release  ' });
+    expect(renamed.title).toBe('Release');
+    expect(renamed).not.toBe(task);
+    expect(renamed.conversations).toBe(task.conversations);
+    expect(renamed.conversations[0]).toBe(task.conversations[0]);
+    expect(() => updateTask(task, { type: 'rename', title: '  ' })).toThrow(/task name/);
+
+    taskCatalog.save(task);
+    expect(taskCatalog.list(['/repo'])[0]).toEqual(task);
+    taskCatalog.save(updateTask(renamed, { type: 'archive' }));
+    const archived = taskCatalog.list(['/repo'])[0];
+    expect(archived.archived).toBe(true);
+    expect(archived.title).toBe('Release');
+    expect(archived.conversations).toEqual(task.conversations);
+    const restored = updateTask(archived, { type: 'restore' });
+    expect(restored.archived).toBe(false);
+    taskCatalog.save(restored);
+    expect(taskCatalog.list(['/repo'])[0].conversations).toEqual(task.conversations);
+  } finally {
+    taskCatalog.close();
+    rmSync(directory, { recursive: true });
+  }
+});
+
+it('uses the initial prompt as the generated task name', () => {
+  const values = {
+    ...input,
+    references: [],
+    draft: { text: 'Fix login\nDetails', attachments: [] },
+  };
+  expect(newTask({ ...values, title: '   ' }).title).toBe('Fix login');
+  expect(newTask({ ...values, title: '  Custom  ' })).toMatchObject({
+    title: 'Custom',
+    root: input.root,
+  });
+});
+
+it('blocks archiving tasks with active conversations', () => {
+  const task = createTestTask();
+  task.conversations[0].status = 'running';
+  expect(() => updateTask(task, { type: 'archive' })).toThrow(/active conversations/);
+  task.conversations[0].status = 'waiting';
+  expect(() => updateTask(task, { type: 'archive' })).toThrow(/active conversations/);
 });

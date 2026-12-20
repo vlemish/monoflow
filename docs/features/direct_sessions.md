@@ -29,7 +29,7 @@ Workspace folder changes trigger discovery automatically. The sidebar identifies
 
 In New task or New conversation, choose an agent, model, effort and permission mode, then select **Save as repository defaults**. VS Code stores these defaults in workspace state. Linked worktrees share defaults within this workspace. Existing conversations keep their settings.
 
-Expand a repository to open its tasks, sorted by most recent update. Select the repository itself to filter the workspace. Create a task with an optional name, comma-separated text or URL references and the first conversation. A task tab can add and switch between independent conversations. Dashboard rows target a specific conversation, even if another one in the same task is running.
+Expand a repository to open its active [tasks](task_management.md), sorted by most recent update. Select the repository itself to filter the workspace. Create a task with an optional name, comma-separated text or URL references and the first conversation. A task tab can add and switch between independent conversations. Dashboard rows target a specific conversation, even if another one in the same task is running.
 
 The transcript follows incoming output at the bottom. Scroll up to read earlier messages and use **Jump to latest** to resume following. Matching command events within a turn share one expandable row. Assistant replies support Markdown with theme-aware syntax highlighting. Copy a code block from its header or copy the entire reply from the action below it.
 
