@@ -27,7 +27,7 @@ export function TranscriptMessages({ task, conversation, post }: TranscriptProps
           {entry.attachments?.map((file) => (
             <button class="message-file" onClick={() => openFile(file.path, file.line)}>
               <Icon name="file" /> {file.path}
-              {file.line ? ` · ${file.line}` : ''}
+              {file.line ? `:${file.line}` : ''}
             </button>
           ))}
           {entry.files?.map((path) => (
