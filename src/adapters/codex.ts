@@ -181,13 +181,13 @@ export class Codex implements Agent {
     return options;
   }
 
-  private async configuredModel(root: string) {
+  private async readModelSettings(root: string) {
     try {
       const { config } = await this.rpc(CodexMethod.ConfigRead, {
         cwd: root,
         includeLayers: false,
       });
-      return config?.model;
+      return config;
     } catch {
       // Older servers may only supply the catalog default.
       return undefined;
@@ -197,19 +197,27 @@ export class Codex implements Agent {
   async models(root: string): Promise<ModelOption[]> {
     await (this.ready ??= this.connect());
 
-    const configuredModel = await this.configuredModel(root);
+    const config = await this.readModelSettings(root);
+    const configuredEffort = config?.model_reasoning_effort;
     const models: ModelOption[] = [];
     let cursor: string | undefined;
 
     do {
       const page = await this.rpc(CodexMethod.ModelList, { cursor });
       for (const model of page.data ?? []) {
+        const efforts = (model.supportedReasoningEfforts ?? []).map(
+          ({ reasoningEffort }) => reasoningEffort,
+        );
+        const defaultEffort =
+          configuredEffort && efforts.includes(configuredEffort)
+            ? configuredEffort
+            : model.defaultReasoningEffort;
+
         models.push({
           id: model.id,
-          efforts: (model.supportedReasoningEfforts ?? []).map(
-            ({ reasoningEffort }) => reasoningEffort,
-          ),
-          isDefault: configuredModel ? model.id === configuredModel : Boolean(model.isDefault),
+          efforts,
+          defaultEffort,
+          isDefault: config?.model ? model.id === config.model : Boolean(model.isDefault),
         });
       }
       cursor = page.nextCursor;

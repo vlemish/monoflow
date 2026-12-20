@@ -18,6 +18,23 @@ interface FinalResult {
 
 type ClaudeRunEvent = AgentEvent | FinalResult;
 
+interface SettingsReader {
+  getSettings?: () => Promise<{ applied?: { model?: string; effort?: string | null } }>;
+}
+
+async function readAppliedSettings(stream: Query & SettingsReader) {
+  // Some SDK versions expose getSettings at runtime only.
+  if (!stream.getSettings) return;
+
+  try {
+    const { applied } = await stream.getSettings();
+    return applied;
+  } catch {
+    // Older CLIs can still return the model catalog.
+    return;
+  }
+}
+
 export class Claude implements Agent {
   private readonly activeStreams = new Set<Query>();
 
@@ -51,11 +68,35 @@ export class Claude implements Agent {
     this.activeStreams.add(stream);
     const timeout = setTimeout(() => stream.close(), 30000);
     try {
-      return (await stream.supportedModels()).map((model) => ({
-        id: model.value,
-        efforts: model.supportsEffort !== false ? (model.supportedEffortLevels ?? []) : [],
-        isDefault: model.value === 'default',
-      }));
+      const models = await stream.supportedModels();
+      const applied = await readAppliedSettings(stream);
+      const defaultModel = models.find((model) => model.value === 'default');
+      const activeModel = applied?.model;
+
+      function matchesAppliedModel(model: (typeof models)[number]) {
+        return (
+          !!activeModel && (model.resolvedModel === activeModel || model.value === activeModel)
+        );
+      }
+
+      const inheritedModel = models.find(matchesAppliedModel) ?? defaultModel;
+
+      return models.map((model) => {
+        const efforts: string[] =
+          model.supportsEffort !== false ? (model.supportedEffortLevels ?? []) : [];
+        const defaultEffort =
+          matchesAppliedModel(model) && applied?.effort && efforts.includes(applied.effort)
+            ? applied.effort
+            : undefined;
+
+        return {
+          id: model.value,
+          resolvedModel: model.resolvedModel,
+          efforts,
+          defaultEffort,
+          isDefault: model === inheritedModel,
+        };
+      });
     } finally {
       clearTimeout(timeout);
       release();

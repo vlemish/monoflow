@@ -15,6 +15,9 @@ sources:
   - src/extension.ts
   - webview/main.tsx
   - webview/composer.tsx
+  - src/presentation/effort.ts
+  - src/adapters/codex.ts
+  - src/adapters/claude.ts
   - src/presentation/context.ts
 ---
 # Direct sessions
@@ -27,4 +30,4 @@ The transcript follows incoming output at the bottom. Scroll up to read earlier 
 
 The composer attaches editor content or selections, and @ searches paths. File navigation checks the resolved path against the task root. The host owns [execution](../components/execution.md) and the [catalog](../components/session_catalog.md). Closing a tab leaves running turns active. Stop affects the selected conversation.
 
-The composer requests model suggestions for the selected repository and provider. Effort lists the reasoning levels advertised for the selected model and is disabled when none are available. Model and Effort each inherit provider settings by default. Explicit choices belong to the conversation and persist across reloads. Failed turns restore the submitted prompt unless a newer draft exists. Draft writes are coalesced and flushed on shutdown. Active turns periodically checkpoint output on incoming events. After reload, stale approvals are removed and unfinished turns need explicit user input.
+The composer requests model suggestions for the selected repository and provider. Effort lists the reasoning levels advertised for the selected model and is disabled when none are available. Model and Effort inherit provider settings. The model placeholder shows the resolved default when available. Claude reports applied effort for the active model and its aliases when the SDK supports `getSettings`. Effort shows the inherited level, such as `High (default)`, or `Default` when unknown. Codex uses the configured effort when supported, then the model catalog default. Explicit choices belong to the conversation and persist across reloads. Failed turns restore the submitted prompt unless a newer draft exists. Draft writes are coalesced and flushed on shutdown. Active turns periodically checkpoint output on incoming events. After reload, stale approvals are removed and unfinished turns need explicit user input.

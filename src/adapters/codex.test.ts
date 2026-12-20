@@ -9,6 +9,7 @@ import type { AgentEvent } from '../ports/agent.js';
 function createAppServer(
   onTurn: (options: unknown) => void = () => {},
   configuredModel = 'custom',
+  configuredEffort?: string,
 ) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
@@ -19,12 +20,17 @@ function createAppServer(
     if (method === 'account/read') return send({ id, result: { account: { type: 'chatgpt' } } });
     if (method === 'config/read') {
       if (!configuredModel) return send({ id, error: { message: 'Unsupported' } });
-      return send({ id, result: { config: { model: configuredModel } } });
+      const config = { model: configuredModel, model_reasoning_effort: configuredEffort };
+      return send({ id, result: { config } });
     }
     if (method === 'model/list') {
       const data = [
         { id: 'other', isDefault: true },
-        { id: 'custom', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] },
+        {
+          id: 'custom',
+          supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }],
+          defaultReasoningEffort: 'high',
+        },
       ];
       return send({ id, result: { data } });
     }
@@ -113,14 +119,14 @@ it('routes concurrent deltas and approval responses by resumed thread', async ()
   }
 });
 
-it('uses the configured model before the catalog default and preserves advertised effort levels', async () => {
+it('uses the configured model before the catalog default and preserves effort metadata', async () => {
   const agent = new Codex('test', () => createAppServer());
   const legacy = new Codex('test', () => createAppServer(undefined, ''));
 
   try {
     expect(await agent.models('/repo')).toEqual([
       { id: 'other', isDefault: false, efforts: [] },
-      { id: 'custom', isDefault: true, efforts: ['high'] },
+      { id: 'custom', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'high' },
     ]);
     expect((await legacy.models('/repo')).filter((model) => model.isDefault)).toEqual([
       { id: 'other', isDefault: true, efforts: [] },
@@ -128,6 +134,18 @@ it('uses the configured model before the catalog default and preserves advertise
   } finally {
     agent.dispose();
     legacy.dispose();
+  }
+});
+
+it('prefers the configured effort on models that support it', async () => {
+  const agent = new Codex('test', () => createAppServer(undefined, 'custom', 'medium'));
+
+  try {
+    const models = await agent.models('/repo');
+
+    expect(models.map((model) => model.defaultEffort)).toEqual([undefined, 'medium']);
+  } finally {
+    agent.dispose();
   }
 });
 

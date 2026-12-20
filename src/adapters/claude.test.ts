@@ -77,6 +77,25 @@ describe('Claude adapter', () => {
     ]);
   });
 
+  it('uses applied effort only for aliases of the active Claude model', async () => {
+    const stream = createStream();
+    const resolvedModel = 'claude-opus-5';
+    const supportedEffortLevels = ['medium', 'high'];
+    stream.supportedModels.mockResolvedValue([
+      { value: 'default', resolvedModel, supportedEffortLevels },
+      { value: 'opus', resolvedModel, supportedEffortLevels },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', supportedEffortLevels },
+    ]);
+    Object.assign(stream, {
+      getSettings: async () => ({ applied: { model: resolvedModel, effort: 'medium' } }),
+    });
+
+    const models = await new Claude('claude').models('/workspace');
+
+    expect(models[0]).toMatchObject({ resolvedModel, isDefault: true });
+    expect(models.map((model) => model.defaultEffort)).toEqual(['medium', 'medium', undefined]);
+  });
+
   it('omits unselected effort and forwards explicit effort for new and resumed runs', async () => {
     createStream([done]);
     await collect(new Claude('claude').run(request()));

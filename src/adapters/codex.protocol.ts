@@ -46,13 +46,14 @@ export interface CodexRpcResult {
   data?: Array<{
     id: string;
     isDefault?: boolean;
+    defaultReasoningEffort?: string;
     supportedReasoningEfforts?: Array<{ reasoningEffort: string }>;
   }>;
   nextCursor?: string;
   thread?: { id: string };
   turn?: { id: string };
   account?: { type: string };
-  config?: { model?: string | null };
+  config?: { model?: string | null; model_reasoning_effort?: string | null };
 }
 
 export interface CodexThreadItem {

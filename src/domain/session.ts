@@ -7,8 +7,10 @@ const effort = z.string().check(z.minLength(1));
 
 export const modelOption = z.strictObject({
   id: z.string(),
+  resolvedModel: z.optional(z.string()),
   efforts: z.array(effort),
   isDefault: z.boolean(),
+  defaultEffort: z.optional(effort),
 });
 
 export type ModelOption = z.infer<typeof modelOption>;
