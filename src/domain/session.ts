@@ -3,8 +3,19 @@ import { ConversationStatus, EntryKind, PermissionMode } from './session.constan
 
 export const provider = z.enum(['claude', 'codex']);
 
+const effort = z.string().check(z.minLength(1));
+
+export const modelOption = z.strictObject({
+  id: z.string(),
+  efforts: z.array(effort),
+  isDefault: z.boolean(),
+});
+
+export type ModelOption = z.infer<typeof modelOption>;
+
 export const settings = z.strictObject({
   model: z.string(), // empty means provider default
+  effort: z.optional(effort),
   permission: z.enum([
     PermissionMode.Default,
     PermissionMode.ReadOnly,

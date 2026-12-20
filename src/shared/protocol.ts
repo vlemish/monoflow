@@ -1,5 +1,5 @@
 import * as z from 'zod/mini';
-import { attachment, draft, provider, settings, task } from '../domain/session.js';
+import { attachment, draft, modelOption, provider, settings, task } from '../domain/session.js';
 
 const version = z.literal(1);
 
@@ -41,7 +41,12 @@ export const WebviewMessageSchema = z.discriminatedUnion('type', [
 ]);
 
 export const ExtensionMessageSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('models'), provider, models: z.array(z.string()) }),
+  z.strictObject({
+    type: z.literal('models'),
+    provider,
+    root: z.string(),
+    models: z.array(modelOption),
+  }),
   z.strictObject({ type: z.literal('acknowledge'), version }),
   z.strictObject({
     type: z.literal('snapshot'),

@@ -12,6 +12,7 @@ function createStream(messages: unknown[] = []) {
     interrupt = resolve;
   });
   const query = {
+    supportedModels: vi.fn(),
     interrupt: vi.fn(async () => interrupt()),
     close: vi.fn(),
     async *[Symbol.asyncIterator]() {
@@ -61,6 +62,45 @@ describe('Claude adapter', () => {
     expect(runRequest.approve).toHaveBeenCalledWith('Bash', '{"command":"pwd"}');
 
     expect(queryStream.close).toHaveBeenCalled();
+  });
+
+  it('discovers supported effort levels and default model aliases', async () => {
+    const stream = createStream();
+    stream.supportedModels = vi.fn(async () => [
+      { value: 'default', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
+      { value: 'legacy', supportsEffort: false, supportedEffortLevels: ['high'] },
+    ]);
+    const models = await new Claude('claude').models('/workspace');
+    expect(models).toEqual([
+      { id: 'default', efforts: ['low', 'high'], isDefault: true },
+      { id: 'legacy', efforts: [], isDefault: false },
+    ]);
+  });
+
+  it('omits unselected effort and forwards explicit effort for new and resumed runs', async () => {
+    createStream([done]);
+    await collect(new Claude('claude').run(request()));
+    expect(mocks.query.mock.calls[0][0].options.effort).toBeUndefined();
+
+    createStream([done]);
+    await collect(
+      new Claude('claude').run(
+        request({
+          sessionId: 'saved',
+          settings: { model: 'sonnet', effort: 'high', permission: 'default' },
+        }),
+      ),
+    );
+    expect(mocks.query.mock.calls[1][0].options).toMatchObject({ resume: 'saved', effort: 'high' });
+  });
+
+  it('rejects effort values outside the SDK supported set', async () => {
+    const runRequest = request({
+      settings: { model: '', effort: 'extreme', permission: 'default' },
+    });
+    await expect(collect(new Claude('claude').run(runRequest))).rejects.toThrow(
+      'Unsupported Claude effort: extreme',
+    );
   });
 
   it('denies writes in read-only mode', async () => {

@@ -159,7 +159,7 @@ export async function activate(context: vscode.ExtensionContext) {
       case 'models': {
         if (!taskRoots.has(message.root)) throw Error('Choose an open folder.');
         const models = await agents[message.provider].models(message.root);
-        return reply({ type: 'models', provider: message.provider, models });
+        return reply({ type: 'models', provider: message.provider, root: message.root, models });
       }
       case 'files':
       case 'file':

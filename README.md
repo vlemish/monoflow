@@ -23,7 +23,7 @@ See [architecture and decisions](docs/architecture.md) for the intended project 
 
 Open a repository or a folder containing several repositories. The sidebar and New task list discovered Git repositories and worktrees. Run `Monoflow: Refresh Repositories` after cloning or removing a repository.
 
-Sign in through the provider CLI. If needed, configure `monoflow.codexExecutable` or `monoflow.claudeExecutable` and reload VS Code. Leave Model empty to use the provider default or focus the field to request model suggestions. Permission overrides apply to the selected conversation. Claude Accept edits and Codex Workspace write follow their respective provider policies.
+Sign in through the provider CLI. If needed, configure `monoflow.codexExecutable` or `monoflow.claudeExecutable` and reload VS Code. Leave Model and Effort on Default to use provider settings. The Effort menu lists available reasoning levels for the selected model. Permission overrides apply to the selected conversation. Claude Accept edits and Codex Workspace write follow their respective provider policies.
 
 With an empty executable setting, Monoflow uses the installed Codex extension binary if available, then `codex` on PATH. Set `monoflow.codexExecutable` to `codex` to force PATH lookup.
 

@@ -17,3 +17,21 @@ describe('webview protocol', () => {
     ).toThrow();
   });
 });
+
+it('keeps old settings valid and accepts explicit effort for a default model', () => {
+  const save = {
+    type: 'save',
+    taskId: 'task',
+    id: 'chat',
+    settings: { model: '', permission: 'default' },
+    draft: { text: 'Review', attachments: [] },
+  };
+
+  expect(WebviewMessageSchema.parse(save)).toEqual(save);
+  expect(
+    WebviewMessageSchema.parse({ ...save, settings: { ...save.settings, effort: 'high' } }),
+  ).toMatchObject({ settings: { model: '', effort: 'high' } });
+  expect(
+    WebviewMessageSchema.safeParse({ ...save, settings: { ...save.settings, effort: '' } }).success,
+  ).toBe(false);
+});
