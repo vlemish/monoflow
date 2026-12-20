@@ -86,6 +86,32 @@ exports.run = async () => {
     api.panel.dispose();
     assert.equal(api.panel, undefined);
   }
+  await measure('Open New Task globally and from a repository', async () => {
+    await vscode.commands.executeCommand('monoflow.newTask');
+    const panel = api.panel;
+    assert.ok(panel);
+    await api.ready;
+
+    const snapshots = [];
+    const postMessage = panel.webview.postMessage.bind(panel.webview);
+    panel.webview.postMessage = (message) => {
+      if (message.type === 'snapshot') snapshots.push(message);
+      return postMessage(message);
+    };
+    const root = api.repositories[1];
+    await vscode.commands.executeCommand('monoflow.newTask', {
+      resourceUri: vscode.Uri.file(root),
+    });
+    assert.equal(api.panel, panel);
+    assert.equal(snapshots.at(-1).root, root);
+    assert.ok(snapshots.at(-1).createRequest);
+
+    await vscode.commands.executeCommand('monoflow.newTask');
+    assert.equal(snapshots.at(-1).root, undefined);
+    assert.ok(snapshots.at(-1).createRequest > snapshots.at(-2).createRequest);
+    panel.dispose();
+  });
+
   await measure('Restore conversation from packaged worker', async () => {
     const workerPath = require('node:path').join(
       extension.extensionPath,

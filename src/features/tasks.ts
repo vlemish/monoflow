@@ -39,6 +39,33 @@ export function newTask(input: Extract<ConversationInput, { type: 'create' }>): 
   };
 }
 
+export function updateTask(
+  task: Task,
+  action: { type: 'rename'; title: string } | { type: 'archive' } | { type: 'restore' },
+): Task {
+  if (action.type === 'rename') {
+    const title = action.title.trim();
+    if (!title) throw Error('Enter a task name.');
+
+    return { ...task, title };
+  }
+
+  if (action.type === 'archive') {
+    if (
+      task.conversations.some(
+        ({ status }) =>
+          status === ConversationStatus.Running || status === ConversationStatus.Waiting,
+      )
+    ) {
+      throw Error('Stop active conversations before archiving this task.');
+    }
+
+    return { ...task, archived: true };
+  }
+
+  return { ...task, archived: false };
+}
+
 export function recover(task: Task) {
   for (const conversation of task.conversations) {
     if (

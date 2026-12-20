@@ -14,7 +14,7 @@ import { Claude } from './adapters/claude.js';
 import { Codex } from './adapters/codex.js';
 import { resolveCodexExecutable } from './adapters/codexExecutable.js';
 import { Execution } from './features/execution.js';
-import { newTask, newConversation, recover } from './features/tasks.js';
+import { newTask, newConversation, recover, updateTask } from './features/tasks.js';
 import type { Task } from './domain/session.js';
 import { workspaceChildren } from './presentation/workspaceTree.js';
 import { WorkspaceContext } from './presentation/context.js';
@@ -24,6 +24,7 @@ interface View {
   ready: Promise<void>;
   id?: string;
   root?: string;
+  createRequest?: number;
 }
 
 let close: (() => Promise<void>) | undefined;
@@ -124,6 +125,7 @@ export async function activate(context: vscode.ExtensionContext) {
       taskId: key || undefined,
       id: view.id,
       root: view.root,
+      createRequest: view.createRequest,
     };
     void view.panel.webview.postMessage(payload);
   }
@@ -157,6 +159,53 @@ export async function activate(context: vscode.ExtensionContext) {
       throw Error('Reopen the workspace folder for this task.');
     return task;
   }
+
+  const pendingChanges = new Set<string>();
+
+  async function changeTask(taskId: string, type: 'rename' | 'archive' | 'restore') {
+    const task = getTask(taskId);
+    if (pendingChanges.has(taskId)) throw Error('A task change is already in progress.');
+
+    pendingChanges.add(taskId);
+    try {
+      if (type === 'rename') {
+        const title = await vscode.window.showInputBox({
+          title: 'Rename task',
+          value: task.title,
+          validateInput: (value) => (value.trim() ? undefined : 'Enter a task name.'),
+        });
+        if (title === undefined) return;
+        await persistChange(getTask(taskId), updateTask(task, { type, title }));
+      } else {
+        await persistChange(task, updateTask(task, { type }));
+      }
+    } finally {
+      pendingChanges.delete(taskId);
+    }
+  }
+
+  async function persistChange(task: Task, next: Task) {
+    const previous = { title: task.title, archived: task.archived, updated: task.updated };
+    // Active turns and queued drafts hold this task by reference.
+    task.title = next.title;
+    task.archived = next.archived;
+    const pendingDraft = drafts.has(task.id);
+
+    try {
+      await save(task);
+    } catch (error) {
+      Object.assign(task, previous);
+      if (pendingDraft) queueDraft(task);
+      refresh();
+      throw error;
+    }
+
+    const view = views.get(task.id);
+    if (view) view.panel.title = 'Monoflow: ' + task.title;
+    change.fire(undefined);
+    refresh();
+  }
+
   async function handleWebviewMessage(
     message: Exclude<WebviewMessage, { type: 'ready' | 'connected' }>,
     reply: (message: ExtensionMessage) => void,
@@ -178,6 +227,10 @@ export async function activate(context: vscode.ExtensionContext) {
       case 'attach':
       case 'link':
         return files.handle(message, reply);
+      case 'rename':
+      case 'archive':
+      case 'restore':
+        return changeTask(message.taskId, message.type);
       case 'open':
         return openTask(getTask(message.taskId), message.id);
       case 'create': {
@@ -190,6 +243,8 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     }
     const task = getTask(message.taskId);
+    if (task.archived) throw Error('Restore this task before editing its conversations.');
+
     if (message.type === 'add') {
       const conversation = newConversation(message);
       task.conversations.push(conversation);
@@ -199,23 +254,7 @@ export async function activate(context: vscode.ExtensionContext) {
     return handleConversationAction(message, task);
   }
   async function handleConversationAction(
-    message: Exclude<
-      WebviewMessage,
-      {
-        type:
-          | 'ready'
-          | 'connected'
-          | 'savePreferences'
-          | 'models'
-          | 'files'
-          | 'file'
-          | 'attach'
-          | 'link'
-          | 'open'
-          | 'create'
-          | 'add';
-      }
-    >,
+    message: Extract<WebviewMessage, { type: 'send' | 'save' | 'stop' | 'answer' }>,
     task: Task,
   ) {
     const conversation = task.conversations.find((item) => item.id === message.id);
@@ -235,12 +274,13 @@ export async function activate(context: vscode.ExtensionContext) {
     return execution.start(task, conversation);
   }
 
-  function openTask(task?: Task, id?: string, root?: string) {
+  function openTask(task?: Task, id?: string, root?: string, createRequest?: number) {
     const key = task?.id ?? '';
     const existing = views.get(key);
     if (existing) {
       existing.id = id;
       existing.root = root;
+      existing.createRequest = createRequest;
       existing.panel.reveal();
       snapshot(key, existing);
       return;
@@ -259,6 +299,7 @@ export async function activate(context: vscode.ExtensionContext) {
       panel,
       id,
       root,
+      createRequest,
       ready: new Promise<void>((resolve) => {
         connected = resolve;
       }),
@@ -282,6 +323,9 @@ export async function activate(context: vscode.ExtensionContext) {
           reply({ type: 'error', text: String(error) }),
         );
       }
+    });
+    panel.onDidChangeViewState(() => {
+      if (!panel.visible) view.createRequest = undefined;
     });
     panel.onDidDispose(() => {
       views.delete(key);
@@ -321,7 +365,25 @@ export async function activate(context: vscode.ExtensionContext) {
     return pendingRefresh;
   }
 
+  let createRequest = 0;
+
+  function sidebarTaskId(item: vscode.TreeItem) {
+    if (!item?.id?.startsWith('task:')) throw Error('Choose a task.');
+    return item.id.slice('task:'.length);
+  }
+
   context.subscriptions.push(
+    vscode.commands.registerCommand('monoflow.newTask', (item: vscode.TreeItem) => {
+      const root = item?.resourceUri?.fsPath;
+      if (root && !repositories.includes(root)) throw Error('Choose an available repository.');
+      openTask(undefined, undefined, root, ++createRequest);
+    }),
+    vscode.commands.registerCommand('monoflow.renameTask', (item: vscode.TreeItem) =>
+      changeTask(sidebarTaskId(item), 'rename'),
+    ),
+    vscode.commands.registerCommand('monoflow.archiveTask', (item: vscode.TreeItem) =>
+      changeTask(sidebarTaskId(item), 'archive'),
+    ),
     tree,
     change,
     files,

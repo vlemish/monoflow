@@ -54,3 +54,17 @@ it('identifies linked worktrees while keeping navigation and tasks local to each
     'Linked task',
   ]);
 });
+
+it('hides archived tasks and exposes item actions on the correct nodes', () => {
+  const roots = ['/repo'];
+  const tasks = [{ id: 'one', root: roots[0], title: 'Hidden', updated: 1, archived: true }];
+  const [, repositories] = workspaceChildren(undefined, roots, tasks);
+  const [repository] = workspaceChildren(repositories, roots, tasks);
+
+  expect(repository.contextValue).toBe('repository');
+  expect(repository.collapsibleState).toBe(0);
+  expect(workspaceChildren(repository, roots, tasks)).toEqual([]);
+
+  tasks[0].archived = false;
+  expect(workspaceChildren(repository, roots, tasks)[0].contextValue).toBe('task');
+});

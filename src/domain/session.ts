@@ -81,6 +81,7 @@ export const task = z.strictObject({
   root: z.string(),
   references: z.array(z.string()),
   updated: z.number(),
+  archived: z.optional(z.boolean()),
   conversations: z.array(conversation),
 });
 

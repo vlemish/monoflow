@@ -7,6 +7,8 @@ import {
 } from '../src/shared/protocol.js';
 import type { Task, Conversation } from '../src/domain/session.js';
 import './style.css';
+import { filterTasks } from '../src/presentation/taskFilters.js';
+import { FilterBar, defaultFilters } from './filters.js';
 import { TranscriptMessages } from './transcript.js';
 import { TranscriptScroll } from './scroll.js';
 import { Composer } from './composer.js';
@@ -20,6 +22,27 @@ const post = (message: WebviewMessage) => host.postMessage(message);
 type Snapshot = Extract<ExtensionMessage, { type: 'snapshot' }>;
 
 const name = (path: string) => path.split(/[\\/]/).at(-1);
+
+function TaskActions({ task }: { task: Task }) {
+  if (task.archived)
+    return <button onClick={() => post({ type: 'restore', taskId: task.id })}>Restore</button>;
+
+  return (
+    <select
+      class="task-actions"
+      aria-label={'Actions for ' + task.title}
+      onChange={(event) => {
+        const type = event.currentTarget.value;
+        event.currentTarget.value = '';
+        if (type === 'rename' || type === 'archive') post({ type, taskId: task.id });
+      }}
+    >
+      <option value="">Actions</option>
+      <option value="rename">Rename</option>
+      <option value="archive">Archive</option>
+    </select>
+  );
+}
 
 function Chat({ task, conversation }: { task: Task; conversation: Conversation }) {
   const target = { taskId: task.id, id: conversation.id };
@@ -38,7 +61,7 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
             ))}
           </details>
         )}
-        {conversation.status === 'interrupted' && (
+        {!task.archived && conversation.status === 'interrupted' && (
           <p class="alert">The last turn was interrupted. Send a message to resume.</p>
         )}
         {conversation.status === 'running' && (
@@ -63,7 +86,11 @@ function Chat({ task, conversation }: { task: Task; conversation: Conversation }
           </div>
         </section>
       ))}
-      <Composer post={post} root={task.root} task={task} conversation={conversation} />
+      {task.archived ? (
+        <p>Archived task. Restore to continue this conversation.</p>
+      ) : (
+        <Composer post={post} root={task.root} task={task} conversation={conversation} />
+      )}
     </>
   );
 }
@@ -73,7 +100,7 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
   const conversation =
     task.conversations.find((item) => item.id === conversationId) ?? task.conversations[0];
   const [adding, setAdding] = useState(false);
-  useEffect(() => setAdding(false), [conversation.id]);
+  useEffect(() => setAdding(false), [conversation.id, task.archived]);
   return (
     <main class="chat">
       <header>
@@ -95,19 +122,22 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
             ))}
           </small>
         </div>
-        <button
-          title={adding ? 'Cancel new conversation' : 'Add conversation'}
-          aria-label={adding ? 'Cancel new conversation' : 'Add conversation'}
-          onClick={() => setAdding(!adding)}
-        >
-          {adding ? (
-            'Cancel'
-          ) : (
-            <>
-              <Icon name="plus" /> Conversation
-            </>
-          )}
-        </button>
+        <TaskActions task={task} />
+        {!task.archived && (
+          <button
+            title={adding ? 'Cancel new conversation' : 'Add conversation'}
+            aria-label={adding ? 'Cancel new conversation' : 'Add conversation'}
+            onClick={() => setAdding(!adding)}
+          >
+            {adding ? (
+              'Cancel'
+            ) : (
+              <>
+                <Icon name="plus" /> Conversation
+              </>
+            )}
+          </button>
+        )}
       </header>
       <div class="row">
         <select
@@ -126,7 +156,7 @@ function TaskView({ task, data }: { task: Task; data: Snapshot }) {
         </select>
         <span class={'badge ' + conversation.status}>{conversation.status}</span>
       </div>
-      {adding ? (
+      {adding && !task.archived ? (
         <>
           <h2>New conversation</h2>
           <Composer
@@ -180,30 +210,44 @@ function DashboardSection({ section, tasks }: { section: DashboardSectionConfig;
       </h2>
       {!rows.length && <small>{section.emptyMessage}</small>}
       {rows.map(({ task, conversation }) => (
-        <button
-          class="task"
-          onClick={() => post({ type: 'open', taskId: task.id, id: conversation.id })}
-        >
-          <span>
-            <strong>{task.title}</strong>
-            <small>
-              {conversation.title} ({conversation.provider}, {name(task.root)})
-            </small>
-          </span>
-          <span class={'badge ' + conversation.status}>{conversation.status}</span>
-        </button>
+        <div class="row task-row" key={conversation.id}>
+          <button
+            class="task"
+            onClick={() => post({ type: 'open', taskId: task.id, id: conversation.id })}
+          >
+            <span>
+              <strong>
+                {task.title}
+                {task.archived && ' · Archived'}
+              </strong>
+              <small>
+                {conversation.title} ({conversation.provider}, {name(task.root)})
+              </small>
+            </span>
+            <span class={'badge ' + conversation.status}>{conversation.status}</span>
+          </button>
+          <TaskActions task={task} />
+        </div>
       ))}
     </section>
   );
 }
 
 function Dashboard({ data }: { data: Snapshot }) {
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(!!data.createRequest);
   const [selectedRoot, setRoot] = useState(data.root ?? data.roots[0] ?? '');
   const root = data.roots.includes(selectedRoot) ? selectedRoot : (data.roots[0] ?? '');
   const [title, setTitle] = useState('');
   const [refs, setRefs] = useState('');
-  const list = data.tasks.filter((task) => !data.root || task.root === data.root);
+  const [filters, setFilters] = useState({ ...defaultFilters, root: data.root ?? '' });
+  const roots = [...new Set([...data.roots, ...data.tasks.map((task) => task.root)])];
+  const list = filterTasks(data.tasks, filters);
+
+  function startCreation() {
+    setRoot(filters.root || data.roots[0]);
+    setCreating(true);
+  }
+
   if (creating && root)
     return (
       <main>
@@ -256,16 +300,21 @@ function Dashboard({ data }: { data: Snapshot }) {
       <header>
         <div>
           <h1>Workspace</h1>
-          <small>{data.root ?? 'Monitor and reopen direct sessions.'}</small>
+          <small>{filters.root || 'Monitor and reopen direct sessions.'}</small>
         </div>
-        <button class="primary" disabled={!data.roots.length} onClick={() => setCreating(true)}>
+        <button class="primary" disabled={!data.roots.length} onClick={startCreation}>
           <Icon name="plus" /> New task
         </button>
       </header>
       {!data.roots.length && <p>Open a folder in VS Code to start a session.</p>}
-      {DASHBOARD_SECTIONS.map((section) => (
-        <DashboardSection key={section.title} section={section} tasks={list} />
-      ))}
+      <FilterBar filters={filters} roots={roots} onChange={setFilters} />
+      {!list.length && data.tasks.length > 0 ? (
+        <p role="status">No tasks match these filters.</p>
+      ) : (
+        DASHBOARD_SECTIONS.map((section) => (
+          <DashboardSection key={section.title} section={section} tasks={list} />
+        ))
+      )}
     </main>
   );
 }
@@ -273,7 +322,7 @@ function Dashboard({ data }: { data: Snapshot }) {
 function renderWorkspaceView(data: Snapshot, task: Task | undefined) {
   if (task) return <TaskView task={task} data={data} />;
   if (data.taskId) return <p>Reopen this task’s workspace folder.</p>;
-  return <Dashboard key={data.root} data={data} />;
+  return <Dashboard key={JSON.stringify([data.root, data.createRequest])} data={data} />;
 }
 
 function App() {
