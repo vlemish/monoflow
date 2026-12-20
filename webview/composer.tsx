@@ -1,5 +1,11 @@
 import { useState, useEffect } from 'preact/hooks';
 import { effortLabel, getEffortOptions } from '../src/presentation/effort.js';
+import {
+  automaticReview,
+  permissionSelection,
+  reviewDescription,
+  selectPermission,
+} from '../src/presentation/permissions.js';
 import { Icon } from './icon.js';
 import {
   ExtensionMessageSchema,
@@ -33,11 +39,6 @@ function getSubmitLabel(conversation?: Conversation): string {
   return 'Send';
 }
 
-function getPermissionLabel(provider: Provider): string {
-  if (provider === 'claude') return 'Accept edits';
-  return 'Workspace write';
-}
-
 export function Composer({
   preferences,
   allowSaveDefaults,
@@ -60,8 +61,10 @@ export function Composer({
     preferences?.provider === provider &&
     preferences.settings.model === settings.model &&
     preferences.settings.effort === settings.effort &&
+    preferences.settings.approvalsReviewer === settings.approvalsReviewer &&
     preferences.settings.permission === settings.permission;
 
+  const reviewerHint = reviewDescription(provider, settings);
   const [query, setQuery] = useState<string>();
   const [models, setModels] = useState<ModelOption[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
@@ -211,17 +214,21 @@ export function Composer({
           Permissions
           <select
             disabled={isActive}
-            value={settings.permission}
+            value={permissionSelection(provider, settings)}
             onChange={(event) =>
-              updateDraft(draft, {
-                ...settings,
-                permission: event.currentTarget.value as Settings['permission'],
-              })
+              updateDraft(draft, selectPermission(settings, event.currentTarget.value))
             }
           >
-            <option value="default">Default</option>
+            <option value="default">
+              {provider === 'codex' ? 'Default (Codex session)' : 'Default'}
+            </option>
             <option value="read-only">Read only</option>
-            <option value="workspace-write">{getPermissionLabel(provider)}</option>
+            <option value="workspace-write">
+              {provider === 'claude' ? 'Accept edits' : 'Workspace write · manual review'}
+            </option>
+            {provider === 'codex' && (
+              <option value={automaticReview}>Workspace write · automatic review</option>
+            )}
           </select>
         </label>
       </div>
@@ -236,6 +243,7 @@ export function Composer({
           </button>
         </div>
       )}
+      {reviewerHint && <small>{reviewerHint}</small>}
       <div class="composer">
         {query !== undefined && (
           <div class="picker">

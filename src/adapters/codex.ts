@@ -165,22 +165,6 @@ export class Codex implements Agent {
       .then(answer, () => answer(false));
   }
 
-  private createThreadOptions(
-    root: string,
-    model: string,
-    permission: Run['settings']['permission'],
-  ) {
-    const options: Record<string, string> = { cwd: root };
-    if (model) options.model = model;
-
-    if (permission !== PermissionMode.Default) {
-      options.sandbox = permission;
-      options.approvalPolicy = getApprovalPolicy(permission);
-    }
-
-    return options;
-  }
-
   private async readModelSettings(root: string) {
     try {
       const { config } = await this.rpc(CodexMethod.ConfigRead, {
@@ -228,12 +212,11 @@ export class Codex implements Agent {
 
   private createTurnOptions(request: Run) {
     const { model, permission } = request.settings;
-    const options: Record<string, unknown> = {};
+    const options: Record<string, unknown> = approvalOptions(request.settings);
     if (model) options.model = model;
     if (request.settings.effort) options.effort = request.settings.effort;
 
     if (permission !== PermissionMode.Default) {
-      options.approvalPolicy = getApprovalPolicy(permission);
       options.sandboxPolicy = createSandboxPolicy(request.root, permission);
     }
 
@@ -242,12 +225,35 @@ export class Codex implements Agent {
 
   private async openThread(request: Run) {
     const { model, permission } = request.settings;
-    const options = this.createThreadOptions(request.root, model, permission);
-    const response = request.sessionId
+    const approvals = approvalOptions(request.settings);
+    const options = {
+      cwd: request.root,
+      ...approvals,
+      ...(model && { model }),
+      ...(permission !== PermissionMode.Default && { sandbox: permission }),
+    };
+
+    let response = request.sessionId
       ? await this.rpc(CodexMethod.ThreadResume, { ...options, threadId: request.sessionId })
       : await this.rpc(CodexMethod.ThreadStart, options);
 
+    // A loaded thread can return its previous settings despite resume overrides.
+    const reviewer = approvals.approvalsReviewer;
+    if (
+      request.sessionId &&
+      reviewer &&
+      response.approvalsReviewer &&
+      response.approvalsReviewer !== reviewer
+    ) {
+      const threadId = request.sessionId;
+      if (this.activeThreads.has(threadId)) throw Error('Codex session is already running');
+      await this.rpc(CodexMethod.ThreadUnsubscribe, { threadId });
+      request.signal.throwIfAborted();
+      response = await this.rpc(CodexMethod.ThreadResume, { ...options, threadId });
+    }
+
     if (!response.thread) throw Error('Codex did not return a thread');
+    verifyReviewer(reviewer, response.approvalsReviewer);
     return response.thread.id;
   }
 
@@ -350,9 +356,29 @@ export class Codex implements Agent {
   }
 }
 
-function getApprovalPolicy(permission: Run['settings']['permission']) {
-  if (permission === PermissionMode.ReadOnly) return CodexApprovalPolicy.Never;
-  return CodexApprovalPolicy.OnRequest;
+function approvalOptions(settings: Run['settings']) {
+  if (settings.permission === PermissionMode.Default) return {};
+  if (settings.permission === PermissionMode.ReadOnly) {
+    return { approvalPolicy: CodexApprovalPolicy.Never };
+  }
+
+  return {
+    approvalPolicy: CodexApprovalPolicy.OnRequest,
+    approvalsReviewer: settings.approvalsReviewer ?? 'user',
+  };
+}
+
+function verifyReviewer(requested?: string, effective?: string) {
+  if (!requested || requested === effective) return;
+  // Older servers only supported manual review and omitted this field.
+  if (requested === 'user' && effective === undefined) return;
+
+  const mode = requested === 'user' ? 'manual' : 'automatic';
+  throw Error(
+    'Codex did not confirm ' +
+      mode +
+      ' approval review. Update Codex or choose another permission mode.',
+  );
 }
 
 function createSandboxPolicy(root: string, permission: Run['settings']['permission']) {

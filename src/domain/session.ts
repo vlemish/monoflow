@@ -15,15 +15,22 @@ export const modelOption = z.strictObject({
 
 export type ModelOption = z.infer<typeof modelOption>;
 
-export const settings = z.strictObject({
-  model: z.string(), // empty means provider default
-  effort: z.optional(effort),
-  permission: z.enum([
-    PermissionMode.Default,
-    PermissionMode.ReadOnly,
-    PermissionMode.WorkspaceWrite,
-  ]),
-});
+export const settings = z
+  .strictObject({
+    model: z.string(), // empty means provider default
+    effort: z.optional(effort),
+    approvalsReviewer: z.optional(z.literal('auto_review')),
+    permission: z.enum([
+      PermissionMode.Default,
+      PermissionMode.ReadOnly,
+      PermissionMode.WorkspaceWrite,
+    ]),
+  })
+  .check(
+    z.refine(
+      (value) => !value.approvalsReviewer || value.permission === PermissionMode.WorkspaceWrite,
+    ),
+  );
 
 export const attachment = z.strictObject({
   path: z.string(),
