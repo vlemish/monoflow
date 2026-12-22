@@ -140,7 +140,10 @@ function createTaskTreeItems(root: string, tasks: SidebarTask[]): vscode.TreeIte
       const showRunning =
         status.icon !== 'sync~spin' &&
         task.conversations.some((conversation) => conversation.status === 'running');
-      const taskItem = new vscode.TreeItem(showRunning ? '↻ ' + task.title : task.title);
+      const taskItem = new vscode.TreeItem(
+        showRunning ? '↻ ' + task.title : task.title,
+        task.git ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None,
+      );
       const description = [status.label, task.git?.branch].filter(Boolean).join(' · ');
 
       taskItem.id = 'task:' + task.id;
