@@ -14,5 +14,13 @@ export function withGitContext(task: Task, git: GitContext): Task {
   );
   if (busy) throw Error('Stop active conversations before changing the Git context.');
 
-  return { ...task, git };
+  return { ...task, git, gitBaseline: sameCheckout(task, git) ? task.gitBaseline : undefined };
+}
+
+export function sameCheckout(task: Task, git: GitContext) {
+  return (
+    task.git?.repositoryRoot === git.repositoryRoot &&
+    task.git.branch === git.branch &&
+    task.git.worktree === git.worktree
+  );
 }

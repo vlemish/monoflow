@@ -85,11 +85,30 @@ export const gitContext = z.strictObject({
 
 export type GitContext = z.infer<typeof gitContext>;
 
+const baselineFile = z.strictObject({
+  path: z.string(),
+  previousPath: z.optional(z.string()),
+  layer: z.enum(['staged', 'unstaged', 'untracked']),
+  fingerprint: z.string(),
+});
+
+export type BaselineFile = z.infer<typeof baselineFile>;
+
+const gitBaseline = z.strictObject({
+  head: z.string(),
+  capturedAt: z.number(),
+  files: z.array(baselineFile),
+  shared: z.optional(z.boolean()),
+});
+
+export type GitBaseline = z.infer<typeof gitBaseline>;
+
 export const task = z.strictObject({
   id: z.string(),
   title: z.string(),
   root: z.string(),
   git: z.optional(gitContext),
+  gitBaseline: z.optional(gitBaseline),
   references: z.array(z.string()),
   updated: z.number(),
   archived: z.optional(z.boolean()),

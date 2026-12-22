@@ -11,6 +11,7 @@ export interface RunConflict {
 export interface RunGuardOptions {
   prepareDirectory: (taskId: string) => Promise<string>;
   confirmConflict: (conflict: RunConflict) => Promise<boolean>;
+  onSharedRun?: (tasks: Task[]) => void | Promise<void>;
 }
 
 interface ActiveRun {
@@ -29,19 +30,27 @@ export function createRunGuard(options: RunGuardOptions) {
         : (task.git?.worktree ?? task.root);
     const path = await realpath(directory);
     const conflict = [...active].find((run) => run.path === path);
-
-    if (conflict) {
-      const confirmed = await options.confirmConflict({
-        path,
-        conflictingTaskTitle: conflict.task.title,
-        conflictingConversationTitle: conflict.conversation.title,
-      });
-      if (!confirmed) return false;
-    }
-
     const run = { path, task, conversation };
-    active.add(run);
+
     try {
+      if (conflict) {
+        const confirmed = await options.confirmConflict({
+          path,
+          conflictingTaskTitle: conflict.task.title,
+          conflictingConversationTitle: conflict.conversation.title,
+        });
+        if (!confirmed) return false;
+
+        active.add(run);
+        const affected = new Map([[task.id, task]]);
+        for (const other of active) {
+          if (other.path === path) affected.set(other.task.id, other.task);
+        }
+        if (affected.size > 1) await options.onSharedRun?.([...affected.values()]);
+      } else {
+        active.add(run);
+      }
+
       await execute();
       return true;
     } finally {

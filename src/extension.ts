@@ -18,12 +18,13 @@ import { Claude } from './adapters/claude.js';
 import { Codex } from './adapters/codex.js';
 import { providerAvailability } from './adapters/providerAvailability.js';
 import { resolveCodexExecutable } from './adapters/codexExecutable.js';
+import { captureBaseline } from './adapters/gitBaseline.js';
 import { createRunGuard } from './features/runGuard.js';
 import { notifyInput } from './features/inputNotification.js';
 import { Execution } from './features/execution.js';
 import { newTask, newConversation, recover, updateTask } from './features/tasks.js';
 import { readGitOptions, validateGitContext } from './adapters/gitContext.js';
-import { checkSelection, withGitContext } from './features/taskGit.js';
+import { checkSelection, sameCheckout, withGitContext } from './features/taskGit.js';
 import type { Conversation, GitContext, Task } from './domain/session.js';
 import { workspaceChildren } from './presentation/workspaceTree.js';
 import { WorkspaceContext } from './presentation/context.js';
@@ -195,6 +196,16 @@ export async function activate(context: vscode.ExtensionContext) {
 
   const guard = createRunGuard({
     prepareDirectory,
+    async onSharedRun(affected) {
+      await Promise.all(
+        affected.map(async (task) => {
+          if (!task.gitBaseline || task.gitBaseline.shared) return;
+          task.gitBaseline.shared = true;
+          await save(task);
+        }),
+      );
+      change.fire(undefined);
+    },
     async confirmConflict({ path, conflictingTaskTitle, conflictingConversationTitle }) {
       const action = 'Run anyway';
       const choice = await vscode.window.showWarningMessage(
@@ -344,7 +355,11 @@ export async function activate(context: vscode.ExtensionContext) {
     try {
       const options = await gitOptions(visibleRoot(task) ?? task.root);
       checkSelection(git, options);
-      await persistChange(task, withGitContext(task, git));
+      const next = withGitContext(task, git);
+      if (!sameCheckout(task, git)) {
+        next.gitBaseline = await captureBaseline(git);
+      }
+      await persistChange(task, next);
     } finally {
       pendingChanges.delete(taskId);
     }
@@ -353,12 +368,14 @@ export async function activate(context: vscode.ExtensionContext) {
   async function persistChange(task: Task, next: Task) {
     const previous = {
       git: task.git,
+      gitBaseline: task.gitBaseline,
       title: task.title,
       archived: task.archived,
       updated: task.updated,
     };
     // Active turns and queued drafts hold this task by reference.
     task.git = next.git;
+    task.gitBaseline = next.gitBaseline;
     task.title = next.title;
     task.archived = next.archived;
     const pendingDraft = drafts.has(task.id);
@@ -444,6 +461,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
         const inspectOnly = message.git && !message.git.worktree;
         const task = newTask(message);
+        if (task.git) task.gitBaseline = await captureBaseline(task.git);
         if (inspectOnly) await save(task);
         tasks.set(task.id, task);
         reply({ type: 'created' });
