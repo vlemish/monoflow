@@ -1,22 +1,32 @@
-import type { GitContext } from '../domain/session.js';
+import type { GitBaseline, GitContext } from '../domain/session.js';
 import type { ChangeFile, TaskChanges } from '../domain/gitChanges.js';
 import { readGitOptions } from './gitContext.js';
 
 import { git, diffFiles, localChanges } from './gitFiles.js';
+import { attributeChanges } from './gitAttribution.js';
 
-export async function commitFiles(root: string, commit: string): Promise<ChangeFile[]> {
+export async function commitFiles(
+  root: string,
+  commit: string,
+  baseline?: GitBaseline,
+): Promise<ChangeFile[]> {
   const [id, parent] = (
     await git(root, 'rev-list', '--parents', '-n', '1', '--end-of-options', commit, '--')
   )
     .trim()
     .split(' ');
-  if (parent) return diffFiles(root, parent, id);
+  if (parent) return attributeChanges(root, await diffFiles(root, parent, id), id, baseline);
 
   const paths = await git(root, 'ls-tree', '-rz', '--name-only', id);
-  return paths
-    .split('\0')
-    .filter(Boolean)
-    .map((path) => ({ path, status: 'added', before: '', after: id }));
+  return attributeChanges(
+    root,
+    paths
+      .split('\0')
+      .filter(Boolean)
+      .map((path) => ({ path, status: 'added', before: '', after: id })),
+    id,
+    baseline,
+  );
 }
 
 async function outgoing(root: string, branch: string, head: string) {
@@ -44,7 +54,10 @@ async function outgoing(root: string, branch: string, head: string) {
     });
 }
 
-export async function inspectGitTask(context: GitContext): Promise<TaskChanges> {
+export async function inspectGitTask(
+  context: GitContext,
+  baseline?: GitBaseline,
+): Promise<TaskChanges> {
   const { repositoryRoot: root, branch, base, worktree } = context;
   const options = await readGitOptions(root, worktree);
   if (options.repositoryRoot !== root || !options.branches.includes(branch))
@@ -59,11 +72,17 @@ export async function inspectGitTask(context: GitContext): Promise<TaskChanges> 
   const files = matching
     ? await localChanges(worktree, head, mergeBase)
     : { uncommitted: [], all: await diffFiles(root, mergeBase, head) };
+  const directory = matching ? worktree : root;
+  const [uncommitted, all] = await Promise.all([
+    attributeChanges(directory, files.uncommitted, head, baseline, 'local'),
+    attributeChanges(directory, files.all, head, baseline, 'all'),
+  ]);
   return {
     branch,
     base,
     worktree: matching ? worktree : undefined,
-    ...files,
+    uncommitted,
+    all,
     commits: commits ?? [],
     upstreamMissing: !commits,
     warning:

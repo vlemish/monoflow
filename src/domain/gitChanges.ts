@@ -5,6 +5,7 @@ export interface ChangeFile {
   layer?: 'staged' | 'unstaged' | 'untracked';
   before: string;
   after: string;
+  attribution?: 'Pre-existing' | 'During task' | 'Mixed' | 'Uncertain' | 'Unknown';
 }
 
 export interface TaskChanges {
