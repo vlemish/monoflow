@@ -50,8 +50,13 @@ describe('createRunGuard', () => {
   it('confirms overlapping runs in the same real directory and reserves until completion', async () => {
     const directory = await makeDirectory();
     let finishFirst!: () => void;
+    const onSharedRun = vi.fn();
     const confirmConflict = vi.fn(async () => true);
-    const guard = createRunGuard({ prepareDirectory: async () => directory, confirmConflict });
+    const guard = createRunGuard({
+      prepareDirectory: async () => directory,
+      confirmConflict,
+      onSharedRun,
+    });
     const first = guard.start(
       createTask('first', directory, 'First task'),
       createConversation('one', 'First chat'),
@@ -74,6 +79,10 @@ describe('createRunGuard', () => {
       conflictingConversationTitle: 'First chat',
     });
     expect(second).toBe(true);
+    expect(onSharedRun).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ id: 'second' }),
+      expect.objectContaining({ id: 'first' }),
+    ]);
     await guard.start(createTask('third', directory), createConversation('third'), async () => {});
     expect(confirmConflict).toHaveBeenCalledTimes(2);
     finishFirst();

@@ -164,9 +164,16 @@ it('keeps an inspection draft and Git association indexed by the main repository
     draft: { text: 'Fix', attachments: [] },
     git,
   });
+  task.gitBaseline = { head: 'abc', capturedAt: 1, files: [], shared: true };
   try {
     database.save(task);
     const [restored] = database.list(['/main']);
+    expect(restored.gitBaseline).toEqual(task.gitBaseline);
+    expect(withGitContext(restored, { ...git, base: 'other' }).gitBaseline).toEqual(
+      task.gitBaseline,
+    );
+    expect(withGitContext(restored, { ...git, branch: 'other' }).gitBaseline).toBeUndefined();
+    expect(withGitContext(restored, { ...git, worktree: '/main' }).gitBaseline).toBeUndefined();
 
     expect(restored.git).toEqual(git);
     expect(restored.root).toBe('/linked');

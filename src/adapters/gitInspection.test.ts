@@ -1,3 +1,4 @@
+import { captureBaseline } from './gitBaseline.js';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -191,4 +192,53 @@ it('compares staged, unstaged, cumulative and committed versions of the same fil
   expect(stale.warning).toBeTruthy();
   expect(stale.uncommitted).toEqual([]);
   expect(stale.all).toEqual([]);
+});
+
+it('keeps local and committed edits inspectable with conservative attribution', async () => {
+  const root = join(workspace, 'repository');
+  await createRepository(root);
+  await git(root, ['switch', '-c', 'topic']);
+  const saved = context(root, root, 'topic');
+  await writeFile(join(root, 'old.txt'), 'before task');
+  await git(root, ['add', '.']);
+  await git(root, ['commit', '-m', 'existing commit']);
+  const inspection = await captureBaseline({ ...saved, worktree: undefined });
+  expect(inspection?.files).toEqual([]);
+  await writeFile(join(root, 'base.txt'), 'staged');
+  await git(root, ['add', '.']);
+  await writeFile(join(root, 'base.txt'), 'unstaged');
+  await writeFile(join(root, 'draft.txt'), 'existing draft');
+  const baseline = await captureBaseline(saved);
+  expect(baseline?.files).toHaveLength(3);
+  if (!baseline) throw Error('Missing baseline');
+
+  await writeFile(join(root, 'new.txt'), 'new');
+  const files = await inspectGitTask(saved, baseline);
+  expect(
+    files.uncommitted.filter((file) => file.path === 'base.txt').map((file) => file.attribution),
+  ).toEqual(['Pre-existing', 'Pre-existing']);
+  expect(Object.fromEntries(files.all.map((file) => [file.path, file.attribution]))).toEqual({
+    'old.txt': 'Pre-existing',
+    'base.txt': 'Pre-existing',
+    'draft.txt': 'Pre-existing',
+    'new.txt': 'During task',
+  });
+  const legacy = await inspectGitTask(saved);
+  expect(legacy.all).toEqual(files.all.map((file) => ({ ...file, attribution: 'Unknown' })));
+
+  await writeFile(join(root, 'base.txt'), 'more changes');
+  const mixed = await inspectGitTask(saved, baseline);
+  expect(mixed.all.find((file) => file.path === 'base.txt')?.attribution).toBe('Mixed');
+  const shared = await inspectGitTask(saved, { ...baseline, shared: true });
+  expect(shared.all.find((file) => file.path === 'base.txt')?.attribution).toBe('Uncertain');
+
+  await git(root, ['add', '.']);
+  await git(root, ['commit', '-m', 'after start']);
+  const committed = await inspectGitTask({ ...saved, worktree: undefined }, baseline);
+  expect(new Map(committed.all.map((file) => [file.path, file.attribution]))).toEqual(
+    new Map(mixed.all.map((file) => [file.path, file.attribution])),
+  );
+  const commit = await commitFiles(root, 'HEAD', baseline);
+  expect(commit.find((file) => file.path === 'draft.txt')?.attribution).toBe('Pre-existing');
+  expect((await commitFiles(root, baseline.head, baseline))[0].attribution).toBe('Pre-existing');
 });
