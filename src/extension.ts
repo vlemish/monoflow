@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { changeChildren } from './presentation/changesTree.js';
+import { registerTaskDiff } from './presentation/taskDiff.js';
 import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -555,6 +557,7 @@ export async function activate(context: vscode.ExtensionContext) {
       onDidChangeTreeData: change.event,
       getTreeItem: (item) => item,
       getChildren: (parent) =>
+        (parent && changeChildren(parent, getTask)) ??
         workspaceChildren(
           parent,
           repositories,
@@ -595,6 +598,7 @@ export async function activate(context: vscode.ExtensionContext) {
   }
 
   context.subscriptions.push(
+    ...registerTaskDiff(getTask),
     vscode.commands.registerCommand('monoflow.newTask', (item: vscode.TreeItem) => {
       const root = item?.id === 'no-repository' ? NO_REPOSITORY : item?.resourceUri?.fsPath;
       if (root && !canCreateTask(root)) throw Error('Choose an available repository.');

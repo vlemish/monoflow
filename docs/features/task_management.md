@@ -1,7 +1,7 @@
 ---
 type: feature
 created: 2026-12-18
-updated: 2026-12-20
+updated: 2026-12-21
 verified: 2026-12-20
 sources:
   - src/tasks.ts
@@ -44,6 +44,8 @@ Each row opens its conversation. A task can appear in both **Needs attention** a
 **Provider availability** checks the local Codex and Claude Code executables when Workspace loads. **Refresh** repeats the check. Authentication, quota and service health are outside this check. New task blocks starting an unavailable agent. Select another agent or use **Check again** after installation. Inspection-only creation remains available.
 
 ## Git context
+
+[Inspect task changes](task_changes.md) in the Tasks sidebar.
 
 Choose a local branch, comparison base and optional existing worktree. The form starts with the current branch. The base defaults to the target of origin/HEAD when available, then main, master, the current branch or the first available base. A branch’s upstream does not control the comparison base.
 
